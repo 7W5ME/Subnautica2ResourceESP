@@ -96,6 +96,10 @@ internal class Resource {
     public ulong Actor,Root,Class; public int Index; public V3 Position;
     public string ClassName,Label,Category; public double Distance;
 }
+internal class MapPoint {
+    public V3 Position;
+    public string ClassName,Label,Category;
+}
 internal class Frame {
     public DateTime Time=DateTime.UtcNow; public Camera Camera; public V3 Player;
     public Resource[] Resources=new Resource[0]; public int Actors,Levels,ScanMs,FilteredGathered,FilteredHidden,FilteredOpened,FilteredEmpty,FilteredUnlocked,UnlockedBlueprints;

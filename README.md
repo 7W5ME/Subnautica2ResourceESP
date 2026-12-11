@@ -6,8 +6,11 @@ Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的
 
 ![物资菜单](docs/screenshot-menu.png)
 
+![世界地图](docs/screenshot-map.png)
+
 ## 功能
 - 三级筛选：分类总开关 → 类型（小矿 / 散落物、中矿 / 资源节点、大矿脉 / 矿床）→ 独立物品。上级关闭时下级全部隐藏，重新打开后保留勾选。
+- 世界地图（`F8`）：读取世界种子表，绘制 7312 个金属 / 矿物 / 植物 / 科技 / 生物材料点位；实时显示玩家坐标、朝向与轨迹，支持拖动、缩放和图层开关。
 - 补给箱处理：空箱直接过滤。
 - 蓝图过滤：已解锁的科技目标不再显示；未解锁碎片保留。
 - 显示样式：点 / 菱形 / 图标三种形状；金属、矿物、植物、科技、生物材料五套内置分类图标；自定义颜色、距离、大小、透明度。
@@ -56,6 +59,7 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 | 按键 | 作用 |
 | --- | --- |
 | `Insert` / `F6` / `F9` / `Home` | 打开 / 收起菜单 |
+| `F8` | 打开世界地图（定位玩家坐标） |
 | `F10` | 开关物资标记 |
 | `F7` | 立即重新扫描 |
 
@@ -74,8 +78,8 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 1. 枚举 `Subnautica2-Win64-Shipping.exe`，校验进程路径。
 2. 通过内置布局匹配 `FName` 名称池与 `GUObjectArray`。校验 `FName` 首项为 `None`，再按对象表数量选择布局。
 3. 遍历 `UWorld` / `ULevel` 的 Actor 数组，读取类名、根组件坐标与状态字段。
-4. 从 `UWESeededResourceSpatialData.ResourceData` 与 `Manifest_UFSFiles_Win64.txt` 合并世界物资目录。
-5. 用 GDI+ 绘制到 32 位 DIB，再通过 `UpdateLayeredWindow` 输出透明叠加层；菜单为无边框 WinForms 窗口。
+4. 从 `UWESeededResourceSpatialData.ResourceData` 与 `Manifest_UFSFiles_Win64.txt` 合并世界物资目录，并把种子坐标解算为世界地图点位。
+5. 用 GDI+ 绘制到 32 位 DIB，再通过 `UpdateLayeredWindow` 输出透明叠加层；菜单为无边框 WinForms 窗口，世界地图为自绘双缓冲控件。
 
 ### 读取布局
 
@@ -99,12 +103,19 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 | `UWEAssetUserData` | `DataAssets`（TArray，元素为 `UWEScanData`） | 40 |
 | `SN2RecipesListViewModel` | `UnlockedRecipes` / `UnlockedBuilderActions` | 168 / 264（元素 0x10，`+0x00` 对象指针） |
 | `UWESeededResourceSpatialData` | `ResourceData` | 40（TArray；元素 0x100；元素内 ASCII 指针指向 `PersistentLevel.BP_*_C_UAID_*`） |
+| 世界种子元素（0x100） | 每元素 3 组变体（0x00 / 0x40 / 0x80）；四元数 `+0x00..0x18`，位置 `+0x20/+0x28/+0x30`（double，厘米），缩放 `+0x40/+0x48/+0x50` | 坐标 / 100 = 米 |
+
+## 世界地图
+
+`F8` 打开。地图读取 `UWESeededResourceSpatialData.ResourceData` 的 16057 条种子记录，解析出 7312 个资源坐标（金属 5479、矿物 1794、植物 19、生物材料 17、科技 3），范围 X `-3665.2 .. -1050.6 m`、Y `2957.1 .. 4779.5 m`、Z `-664.1 .. 0.8 m`。
+
+地图默认以玩家为中心，左 HUD 显示 X/Y/Z（米）与朝向，中心白色箭头为玩家，蓝线为轨迹。`适应世界` 显示全部种子点，`居中玩家` 回到当前位置；滚轮缩放、拖动平移、双击居中。地图是全貌视图，不受物资筛选页的分类 / 类型 / 物品开关影响，只由“世界种子点”“已加载物资”两个复选框控制图层。
 
 ## 文件说明
 
 | 路径 | 说明 |
 | --- | --- |
-| `src\*.cs` | 全部 C# 源码（Engine / Menu / Models / Native / Program / Renderer / FilterChecks） |
+| `src\*.cs` | 全部 C# 源码（Engine / Menu / Models / Native / Program / Renderer / WorldMap / FilterChecks） |
 | `build.ps1` | 使用系统 `csc.exe` 编译 |
 | `launch.ps1` | 自动 UAC 提权、旧实例退出、高完整性标签、启动 |
 | `stop.ps1` | 写入 `quit.request`，请求当前实例退出 |
@@ -138,6 +149,7 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 - v1.6：`BP_WorldSupplyLocker_C` / `_Blighted_C` 显示为“野生储存箱子”，读取 `UWEInventoryStorage` 物品真值表过滤空箱。
 - v1.7：科技分类按已解锁蓝图过滤，蓝图签名去掉 `DA/BP/ScanData/Recipe/Fragment/...` 结构词后比对。
 - v1.8：物资筛选改为世界目录，不再只列当前加载区域；接入 seeded 数据与 manifest。
+- v2.0：新增世界地图（`F8`），解析 7312 个世界种子资源坐标，实时显示玩家坐标 / 朝向 / 轨迹；游戏内 HUD 增加坐标行；`status.json` 增加 `map_points`，`--diagnose` 增加地图边界与分类统计。
 
 更完整的界面说明、筛选逻辑与实测记录见 [`docs/USAGE.zh-CN.md`](docs/USAGE.zh-CN.md)。
 
@@ -150,9 +162,9 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 
 ## English overview
 
-External resource ESP overlay for **Subnautica 2** (single-player, UE 5.7). It reads the running `Subnautica2-Win64-Shipping.exe` process, enumerates world actors and the seeded/manifest resource catalog, then draws resource markers in a transparent overlay. Features include a 198-class world catalog, three-level category/type/item filters, opened-crate and empty-locker filtering, unlocked-blueprint filtering, custom style rules, and a dark borderless menu.
+External resource ESP overlay for **Subnautica 2** (single-player, UE 5.7). It reads the running `Subnautica2-Win64-Shipping.exe` process, enumerates world actors and the seeded/manifest resource catalog, then draws resource markers in a transparent overlay. Features include a 198-class world catalog, three-level category/type/item filters, opened-crate and empty-locker filtering, unlocked-blueprint filtering, custom style rules, and a dark borderless menu with a world map (`F8`) showing 7312 seeded resource points and live player coordinates.
 
-Requirements: Windows 10/11 x64, .NET Framework 4.x, administrator rights, game build `0.2.0.2-142521` (legacy `0.2.0.1-141370` layout also included). Build with `powershell -ExecutionPolicy Bypass -File .\build.ps1`, then run `启动物资ESP.cmd` or `launch.ps1`. Hotkeys: `Insert`/`F6`/`F9`/`Home` menu, `F10` toggle markers, `F7` rescan.
+Requirements: Windows 10/11 x64, .NET Framework 4.x, administrator rights, game build `0.2.0.2-142521` (legacy `0.2.0.1-141370` layout also included). Build with `powershell -ExecutionPolicy Bypass -File .\build.ps1`, then run `启动物资ESP.cmd` or `launch.ps1`. Hotkeys: `Insert`/`F6`/`F9`/`Home` menu, `F8` world map, `F10` toggle markers, `F7` rescan.
 
 ## License
 

@@ -34,6 +34,7 @@ internal sealed class Menu:Form {
     readonly FlowLayoutPanel general=new FlowLayoutPanel();
     readonly CheckBox enabled=new CheckBox();
     readonly Preview preview=new Preview();
+    readonly WorldMap map;
     readonly ComboBox shape=new ComboBox();
     readonly DataGridView rules=new DataGridView();
     readonly TextBox search=new TextBox();
@@ -45,7 +46,7 @@ internal sealed class Menu:Form {
     readonly System.Windows.Forms.Timer statusTimer=new System.Windows.Forms.Timer();
     bool populating;DateTime lastList=DateTime.MinValue;string lastSignature="";
     internal Menu(Engine engine,Settings settings) {
-        this.engine=engine;current=settings.Clone();
+        this.engine=engine;current=settings.Clone();map=new WorldMap(engine,delegate{return current;});
         Text="Subnautica 2  ·  自定义物资 ESP";Font=new Font("Microsoft YaHei UI",9);
         Size=new Size(920,700);MinimumSize=new Size(820,600);StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;
@@ -58,14 +59,14 @@ internal sealed class Menu:Form {
         status.Dock=DockStyle.Bottom;status.Height=19;status.ForeColor=Color.FromArgb(102,191,255);status.Text="正在连接当前存档…";header.Controls.Add(status);
         header.Controls.SetChildIndex(status,0);header.Controls.SetChildIndex(title,2);
         host.Dock=DockStyle.Fill;host.BackColor=Color.FromArgb(22,24,29);host.Padding=new Padding(0);
-        Panel display=Page(),list=Page(),custom=Page();
-        foreach(Panel page in new[]{display,list,custom})host.Controls.Add(page);
-        BuildDisplay(display);BuildResources(list);BuildRules(custom);
+        Panel display=Page(),mapPage=Page(),list=Page(),custom=Page();
+        foreach(Panel page in new[]{display,mapPage,list,custom})host.Controls.Add(page);
+        BuildDisplay(display);BuildMap(mapPage);BuildResources(list);BuildRules(custom);
         FlowLayoutPanel footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54,Padding=new Padding(24,9,24,8),FlowDirection=FlowDirection.LeftToRight,BackColor=Color.FromArgb(25,27,32)};
         Button hide=Button("收起菜单",delegate{Hide();FocusGame();});hide.Width=120;footer.Controls.Add(hide);
         Button refresh=Button("重新扫描",delegate{if(RescanRequested!=null)RescanRequested();RefreshResources(true);});refresh.Width=110;footer.Controls.Add(refresh);
         Button exit=Button("退出 ESP",delegate{if(QuitRequested!=null)QuitRequested();});exit.Width=100;footer.Controls.Add(exit);
-        Label help=new Label{Text="Insert / F6 / F9 菜单   ·   F10 开关显示   ·   F7 重新扫描",AutoSize=true,Padding=new Padding(14,7,0,0),ForeColor=Color.FromArgb(129,139,151)};footer.Controls.Add(help);
+        Label help=new Label{Text="Insert / F6 / F9 菜单   ·   F8 世界地图   ·   F10 开关显示   ·   F7 重新扫描",AutoSize=true,Padding=new Padding(14,7,0,0),ForeColor=Color.FromArgb(129,139,151)};footer.Controls.Add(help);
         main.Controls.Add(host);main.Controls.Add(footer);main.Controls.Add(header);
         main.Controls.SetChildIndex(host,0);
         Controls.Add(main);Controls.Add(sidebar);
@@ -79,9 +80,9 @@ internal sealed class Menu:Form {
         Label brand=new Label{Text="SUBNAUTICA 2",Dock=DockStyle.Top,Height=28,Font=new Font(Font.FontFamily,10,FontStyle.Bold),ForeColor=Color.FromArgb(223,231,239),Padding=new Padding(8,0,0,0)};
         Label sub=new Label{Text="RESOURCE ESP",Dock=DockStyle.Top,Height=24,Font=new Font(Font.FontFamily,8),ForeColor=Color.FromArgb(96,177,239),Padding=new Padding(8,0,0,0)};
         Panel spacer=new Panel{Dock=DockStyle.Top,Height=23};
-        Panel bottom=new Panel{Dock=DockStyle.Bottom,Height=82,Padding=new Padding(8,11,8,0)};
-        Label tip=new Label{Text="Insert / F6 / F9\n打开菜单\nF10  开关物资显示",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(102,112,125),Font=new Font(Font.FontFamily,8),AutoSize=false};bottom.Controls.Add(tip);
-        string[] labels={"◈  显示设置","▦  物资筛选","✦  自定义规则"};
+        Panel bottom=new Panel{Dock=DockStyle.Bottom,Height=100,Padding=new Padding(8,11,8,0)};
+        Label tip=new Label{Text="Insert / F6 / F9\n打开菜单\nF8  世界地图\nF10  开关物资显示",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(102,112,125),Font=new Font(Font.FontFamily,8),AutoSize=false};bottom.Controls.Add(tip);
+        string[] labels={"◈  显示设置","◉  世界地图","▦  物资筛选","✦  自定义规则"};
         for(int i=0;i<labels.Length;i++){
             int index=i;Button b=new Button{Text=labels[i],Tag=index,Height=43,Dock=DockStyle.Top,FlatStyle=FlatStyle.Flat,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(13,0,0,0),Font=new Font(Font.FontFamily,9.5f),BackColor=Color.Transparent,ForeColor=Color.FromArgb(184,193,204),Cursor=Cursors.Hand,TabStop=false};
             b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=Color.FromArgb(31,48,64);b.Click+=delegate{ShowPage(index);};navButtons.Add(b);
@@ -110,6 +111,7 @@ internal sealed class Menu:Form {
         pageIndex=index;
         for(int i=0;i<pages.Count;i++)pages[i].Visible=i==index;
         UpdateNavigation();
+        if(index==1)map.Invalidate();
     }
     void UpdateNavigation(){
         if(navButtons.Count!=pages.Count)return;
@@ -119,7 +121,7 @@ internal sealed class Menu:Form {
             b.ForeColor=selected?Color.White:Color.FromArgb(184,193,204);
             b.Font=new Font(Font.FontFamily,9.5f,selected?FontStyle.Bold:FontStyle.Regular);
         }
-        string[] names={"RESOURCE ESP  /  显示设置","RESOURCE ESP  /  物资筛选","RESOURCE ESP  /  自定义规则"};
+        string[] names={"RESOURCE ESP  /  显示设置","RESOURCE ESP  /  世界地图","RESOURCE ESP  /  物资筛选","RESOURCE ESP  /  自定义规则"};
         sectionTitle.Text=pageIndex>=0&&pageIndex<names.Length?names[pageIndex]:"RESOURCE ESP";
     }
     internal void FocusGame(){Frame f=engine.Latest;if(f.Window!=IntPtr.Zero)Native.Foreground(f.Window,false);}
@@ -139,6 +141,25 @@ internal sealed class Menu:Form {
         FlowLayoutPanel cats=new FlowLayoutPanel{Width=650,Height=70};foreach(string c in Catalog.Groups){Check(c,Catalog.CategoryLabel(c),true);cats.Controls.Add(checks[c]);}general.Controls.Add(cats);
         general.Controls.Add(new Label{Text="物资筛选中可分别开关小矿、中矿、大矿脉及每一种物品。F10 开关显示。",AutoSize=true,ForeColor=Color.FromArgb(146,171,186),Margin=new Padding(0,10,0,0)});
         page.Controls.Add(general);
+    }
+    void BuildMap(Panel page){
+        Panel top=new Panel{Dock=DockStyle.Top,Height=58,BackColor=Color.FromArgb(22,24,29)};
+        Label title=new Label{Text="世界地图",Dock=DockStyle.Top,Height=26,Font=new Font(Font.FontFamily,12,FontStyle.Bold),ForeColor=Color.White};
+        Label sub=new Label{Text="世界种子点 + 当前区域物资 · 玩家坐标实时定位 · 拖动平移 / 滚轮缩放 / 双击居中",Dock=DockStyle.Top,Height=20,ForeColor=Color.FromArgb(137,167,182)};
+        FlowLayoutPanel actions=new FlowLayoutPanel{Dock=DockStyle.Right,Width=475,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Padding=new Padding(0,12,0,0)};
+        Button fit=Button("适应世界",delegate{map.FitWorld();});fit.Width=90;actions.Controls.Add(fit);
+        Button center=Button("居中玩家",delegate{map.CenterPlayer();});center.Width=90;actions.Controls.Add(center);
+        Button zin=Button("+",delegate{map.ZoomIn();});zin.Width=34;actions.Controls.Add(zin);
+        Button zout=Button("-",delegate{map.ZoomOut();});zout.Width=34;actions.Controls.Add(zout);
+        CheckBox seeded=new CheckBox{Text="世界种子点",Checked=true,AutoSize=true,Margin=new Padding(14,7,4,3),ForeColor=ForeColor};
+        seeded.CheckedChanged+=delegate{map.ShowSeeded=seeded.Checked;};
+        CheckBox loaded=new CheckBox{Text="已加载物资",Checked=true,AutoSize=true,Margin=new Padding(8,7,0,3),ForeColor=ForeColor};
+        loaded.CheckedChanged+=delegate{map.ShowLoaded=loaded.Checked;};
+        actions.Controls.Add(seeded);actions.Controls.Add(loaded);
+        top.Controls.Add(actions);top.Controls.Add(sub);top.Controls.Add(title);
+        map.Dock=DockStyle.Fill;map.Margin=new Padding(0);
+        Label hint=new Label{Dock=DockStyle.Bottom,Height=24,Text="地图坐标单位为米；绿色/蓝色/紫色/粉色点对应植物、矿物、科技与生物材料。F8 随时打开地图。",ForeColor=Color.FromArgb(129,151,166)};
+        page.Controls.Add(map);page.Controls.Add(hint);page.Controls.Add(top);
     }
     void LoadSettings(){
         loading=true;enabled.Checked=current.Enabled;shape.SelectedItem=current.Shape;
@@ -253,7 +274,7 @@ internal sealed class Menu:Form {
             search.Text=Catalog.Label(cls);SetVisibleChecks(false);check(!Catalog.Allowed(target,current),"search batch OFF");
             Files.WriteJson("evidence/filter-ui-verification.json",new{passed=true,checks=tests,item=cls,type=form,classes=knownClasses.Keys.ToArray()});
         }catch(Exception e){Files.WriteJson("evidence/filter-ui-verification.json",new{passed=false,checks=tests,error=e.ToString()});throw;}
-        finally{current=before;search.Text=query;LoadSettings();Save();RefreshResources(true);ShowPage(1);menuShow();}
+        finally{current=before;search.Text=query;LoadSettings();Save();RefreshResources(true);ShowPage(2);menuShow();}
     }
     void menuShow(){ShowMenu();}
     void BuildRules(Panel page){
@@ -278,7 +299,7 @@ internal sealed class Menu:Form {
     }
     void AddRule(string cls,string label){
         rules.Rows.Add(true,cls,label,"跟随全局",ColorTranslator.ToHtml(Catalog.ColorFor(Catalog.Category(cls))),0,"");SaveRules();
-        ShowPage(2);rules.CurrentCell=rules.Rows[rules.Rows.Count-1].Cells[1];
+        ShowPage(3);rules.CurrentCell=rules.Rows[rules.Rows.Count-1].Cells[1];
     }
     void SaveRules(){
         rules.EndEdit();List<Rule> list=new List<Rule>();
@@ -298,8 +319,9 @@ internal sealed class Menu:Form {
             catch(Exception e){MessageBox.Show(this,e.Message,"图标导入",MessageBoxButtons.OK,MessageBoxIcon.Information);}
         }
     }
-    void UpdateStatus(){Frame f=engine.Latest;status.Text=f.Status+(f.Camera==null?"":"  ·  "+f.Resources.Length+" 个资源点  ·  "+f.ScanMs+"ms / 扫描"+(f.FilteredUnlocked>0?"  ·  已隐藏 "+f.FilteredUnlocked+" 个已解锁科技":""));}
+    void UpdateStatus(){Frame f=engine.Latest;status.Text=f.Status+(f.Camera==null?"":"  ·  "+f.Resources.Length+" 个资源点  ·  "+f.ScanMs+"ms / 扫描"+(engine.SeededMap.Length>0?"  ·  地图 "+engine.SeededMap.Length+" 点":"")+(f.FilteredUnlocked>0?"  ·  已隐藏 "+f.FilteredUnlocked+" 个已解锁科技":""));}
     internal void ShowMenu(){Show();WindowState=FormWindowState.Normal;Activate();BringToFront();Native.Foreground(Handle);UpdateStatus();RefreshResources(true);}
+    internal void ShowMap(){ShowMenu();ShowPage(1);map.Invalidate();}
     protected override void Dispose(bool disposing){if(disposing)statusTimer.Dispose();base.Dispose(disposing);}
 }
 }

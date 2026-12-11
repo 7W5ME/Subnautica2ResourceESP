@@ -13,6 +13,7 @@ internal sealed class Painter:IDisposable {
     readonly Dictionary<string,Image> images=new Dictionary<string,Image>();
     Font font;int fontSize;
     readonly Font hudFont=new Font("Microsoft YaHei UI",9,FontStyle.Regular);
+    readonly Font hudSmall=new Font("Microsoft YaHei UI",8,FontStyle.Regular);
     readonly StringFormat centered=new StringFormat { Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Near };
     internal int Visible,Eligible;
     internal Image LoadIcon(string path) {
@@ -69,10 +70,14 @@ internal sealed class Painter:IDisposable {
         if(status && s.ShowStatus) {
             string text="物资 ESP  "+(s.Enabled?"ON":"OFF")+"   "+Visible+" / "+Eligible+"   "+s.Shape+"   "+s.MaxDistance+"m   ·   Ins / F6 菜单  /  F10 开关";
             if(!fresh)text="物资 ESP   "+frame.Status+"   ·   Insert 菜单";
-            SizeF size=g.MeasureString(text,hudFont);RectangleF bounds=new RectangleF(22,20,size.Width+24,32);
+            string coords=frame.Player.Valid?"X "+(frame.Player.X/100).ToString("0.0")+" m    Y "+(frame.Player.Y/100).ToString("0.0")+" m    Z "+(frame.Player.Z/100).ToString("0.0")+" m"+(frame.Camera==null?"":"    ·    朝向 "+frame.Camera.Yaw.ToString("0.0")+"°"):"";
+            SizeF size=g.MeasureString(text,hudFont);SizeF size2=coords.Length>0?g.MeasureString(coords,hudSmall):SizeF.Empty;
+            float boxWidth=Math.Max(size.Width,size2.Width)+24;float boxHeight=coords.Length>0?54:32;
+            RectangleF bounds=new RectangleF(22,20,boxWidth,boxHeight);
             using(Brush bg=new SolidBrush(Color.FromArgb(195,12,24,31)))g.FillRectangle(bg,bounds);
-            using(Brush line=new SolidBrush(s.Enabled?Color.FromArgb(96,222,218):Color.FromArgb(170,180,190)))g.FillRectangle(line,22,20,3,32);
+            using(Brush line=new SolidBrush(s.Enabled?Color.FromArgb(96,222,218):Color.FromArgb(170,180,190)))g.FillRectangle(line,22,20,3,boxHeight);
             using(Brush fg=new SolidBrush(Color.FromArgb(225,238,244)))g.DrawString(text,hudFont,fg,34,27);
+            if(coords.Length>0){using(Brush coord=new SolidBrush(Color.FromArgb(190,108,205,238)))g.DrawString(coords,hudSmall,coord,34,45);}
         }
     }
     internal static void DrawMarker(Graphics g,PointF p,string shape,float size,Color color,string category,Image icon) {
@@ -106,7 +111,7 @@ internal sealed class Painter:IDisposable {
             } else {g.DrawEllipse(pen,x-r*.75f,y-r*.75f,size*.75f,size*.75f);g.DrawLine(pen,x-r*.5f,y,x+r*.5f,y);g.DrawLine(pen,x,y-r*.5f,x,y+r*.5f);}
         }
     }
-    public void Dispose() {if(font!=null)font.Dispose();hudFont.Dispose();centered.Dispose();foreach(Image i in images.Values)i.Dispose();images.Clear();}
+    public void Dispose() {if(font!=null)font.Dispose();hudFont.Dispose();hudSmall.Dispose();centered.Dispose();foreach(Image i in images.Values)i.Dispose();images.Clear();}
 }
 internal sealed class Overlay:Form {
     IntPtr dc,dib,old;Bitmap bitmap;Graphics graphics;Size canvas;

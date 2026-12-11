@@ -98,6 +98,8 @@ internal sealed class Engine:IDisposable {
     ulong recipesVm;long nextUnlockRefresh;
     internal string[] TechTrace=new string[0];
     internal string[] CatalogClasses=new string[0];internal int CatalogSeeded,CatalogManifest;
+    internal MapPoint[] SeededMap=new MapPoint[0];
+    static readonly Regex SeededClassPattern=new Regex("BP_[A-Za-z0-9_]+?_C(?=_|$)");
     string lastError="";
     internal Engine(Func<Settings> getter) {getSettings=getter;}
     internal void Start() { thread=new Thread(Loop);thread.IsBackground=true;thread.Name="SN2 resource reader";thread.Start(); }
@@ -265,9 +267,70 @@ internal sealed class Engine:IDisposable {
         }
         return set.Count;
     }
+    string ReadSeededName(ulong ptr){
+        if(ptr<0x20000000000UL||ptr>0x22000000000UL)return null;
+        byte[] b=r.Read(ptr,192);int n=0;
+        while(n<b.Length&&b[n]>=0x20&&b[n]<0x7F)n++;
+        if(n<12)return null;
+        string text=Encoding.ASCII.GetString(b,0,n);
+        return text.IndexOf("BP_",StringComparison.Ordinal)>=0?text:null;
+    }
+    internal static bool MapCoordinate(double v){return !double.IsNaN(v)&&!double.IsInfinity(v)&&Math.Abs(v)<5000000;}
+    internal static bool MapScale(double v){return !double.IsNaN(v)&&!double.IsInfinity(v)&&v>0.01&&v<100;}
+    void BuildSeededMap(){
+        List<MapPoint> points=new List<MapPoint>(8192);
+        ulong array=0;int total=0;
+        foreach(ulong o in r.AllObjects()) {
+            if(o<65536)continue;
+            ulong cp=r.Q(o+16);
+            if(r.ClassName(cp)!="UWESeededResourceSpatialData")continue;
+            int off=r.Offset(cp,"ResourceData",40);
+            int n=r.I(o+(ulong)off+8);ulong d=r.Q(o+(ulong)off);
+            if(n>1000&&d>=65536){array=d;total=n;break;}
+        }
+        if(array==0){SeededMap=new MapPoint[0];Files.Log("seeded map: ResourceData not found");return;}
+        HashSet<string> seen=new HashSet<string>(StringComparer.Ordinal);
+        int noName=0,noClass=0,rejected=0;
+        int chunk=4096;
+        for(int start=0;start<total;start+=chunk) {
+            int count=Math.Min(chunk,total-start);
+            byte[] data=r.Read(array+(ulong)start*0x100,count*0x100);
+            for(int e=0;e<count;e++) {
+                int baseOff=e*0x100;
+                for(int off=0;off<=0xA8;off+=8) {
+                    double q0=BitConverter.ToDouble(data,baseOff+off),q1=BitConverter.ToDouble(data,baseOff+off+8),q2=BitConverter.ToDouble(data,baseOff+off+16),q3=BitConverter.ToDouble(data,baseOff+off+24);
+                    double norm=q0*q0+q1*q1+q2*q2+q3*q3;
+                    if(norm<0.9||norm>1.1)continue;
+                    double x=BitConverter.ToDouble(data,baseOff+off+0x20),y=BitConverter.ToDouble(data,baseOff+off+0x28),z=BitConverter.ToDouble(data,baseOff+off+0x30);
+                    if(!MapCoordinate(x)||!MapCoordinate(y)||!MapCoordinate(z))continue;
+                    if(Math.Abs(x)<1000&&Math.Abs(y)<1000)continue;
+                    double sx=BitConverter.ToDouble(data,baseOff+off+0x40),sy=BitConverter.ToDouble(data,baseOff+off+0x48),sz=BitConverter.ToDouble(data,baseOff+off+0x50);
+                    if(!MapScale(sx)||!MapScale(sy)||!MapScale(sz))continue;
+                    string raw=null;
+                    for(int p=0;p<=0xF8;p+=8){
+                        ulong ptr=BitConverter.ToUInt64(data,baseOff+p);
+                        raw=ReadSeededName(ptr);
+                        if(raw!=null)break;
+                    }
+                    if(raw==null){noName++;break;}
+                    Match match=SeededClassPattern.Match(raw);
+                    if(!match.Success){noClass++;break;}
+                    string cls=match.Value;
+                    if(!Catalog.IsResource(cls)){rejected++;break;}
+                    string key=cls+"|"+Math.Round(x/50.0)+"|"+Math.Round(y/50.0)+"|"+Math.Round(z/50.0);
+                    if(!seen.Add(key))break;
+                    points.Add(new MapPoint{Position=new V3(x,y,z),ClassName=cls,Label=Catalog.Label(cls),Category=Catalog.Category(cls)});
+                    break;
+                }
+            }
+        }
+        SeededMap=points.ToArray();
+        Files.Log("seeded map="+SeededMap.Length+" total="+total+" no-name="+noName+" no-class="+noClass+" rejected="+rejected);
+    }
     void BuildWorldCatalog(){
         HashSet<string> set=new HashSet<string>(StringComparer.Ordinal);
         CatalogSeeded=ScanSeededResourceClasses(set);
+        try{BuildSeededMap();}catch(Exception e){SeededMap=new MapPoint[0];Files.Log("seeded map: "+e.Message);}
         string gameExe=Native.ProcessPath(r.Handle);
         if(string.IsNullOrEmpty(gameExe))try{gameExe=Process.GetProcessById(pid).MainModule.FileName;}catch{}
         try{CatalogManifest=Catalog.AddManifestClasses(gameExe,set);}catch(Exception e){CatalogManifest=0;Files.Log("catalog manifest: "+e.Message);}

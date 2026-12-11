@@ -7,6 +7,7 @@
 | 按键 | 作用 |
 | --- | --- |
 | Insert / F6 / F9 / Home | 打开 / 收起菜单 |
+| F8 | 打开世界地图（定位玩家坐标） |
 | F10 | 开关物资标记 |
 | F7 | 立即重新扫描 |
 
@@ -27,6 +28,8 @@ v1.7：科技分类按“已解锁蓝图”过滤。`tech` 类实体先经 `UWEA
 v1.8：物资筛选改为“世界目录”，不再只列当前加载区域的物品。目录由三部分合并：当前存档已加载的 `BlueprintGeneratedClass`、`UWESeededResourceSpatialData.ResourceData`（`+40`，16057 条，元素步进 `0x100`，元素内 ASCII 指针为 `PersistentLevel.BP_*_C_UAID_*`）提取的 44 个可用世界生成类（原始 45，过滤 1 个 `WaterSlugWorldPopProxy`）、以及游戏安装目录 `Manifest_UFSFiles_Win64.txt` 中资源/植物路径下的 `BP_*` 资产（本次新增 85 类）。当前构建启动日志 `world catalog=139 seeded=44 manifest=85`：矿物与金属 56 类、植物 62 类、生物材料 12 类、其他 6 类、科技 3 类。未进入的区域在树中显示“未加载”，仍可提前勾选；进入区域后自动变为本地数量和最近距离。目录解析跳过 `Deprecated`、`Base`、`Parent`、`Proxy`、`Spawner`、`ScanFilterTagged`、`Destructible` 等非世界 Actor。验证见 `evidence\diagnostic.json` 的 `catalog` / `catalog_seeded` / `catalog_manifest` / `catalog_entries`，界面见 `evidence\menu-v1.8-resources.png` 与 `evidence\menu-v1.8-plants.png`。
 
 v1.9：继续补全世界目录，manifest 接受类从 85 扩到 145，目录 139→198 类：矿物与金属 59 类（金属 23 + 矿物 36）、植物 114 类、生物材料 16 类、其他 6 类、科技 3 类。新增覆盖 SparsePlains 的成年/幼年琥珀眼海带、琥珀眼海带核心、肚形球茎、梨果植物、高海带、壁灯草、多刺河豚管、洞穴南瓜荚；AnemoneHills 的海葵塔、枯死海葵、独株海葵；CoralGarden 的珊瑚薄片、珊瑚甜甜圈堆、珊瑚生长簇；JellyPlateaus 的巨型水母钟；GreenshinePillar 果实；OvergrownRuins 的巫手植物；Blueprints/Blight 的天使梳；Tendril 的温和/强韧藤蔓；AcidSac 的酸囊喷发/新生酸囊；IgnisCoil 的灼热线圈；Clamthulu 的蛤蜊再生锂矿/焦油石墨烯与蛤蜊珍珠矿。同时修掉列表残留：已知类若既不在当前世界目录、也不在当前加载集合中会被移除，旧版本遗留的锭、碎片和原生类不再显示。验证：`status.json` 为 `version=1.9, catalog=198, catalog_seeded=44, catalog_manifest=145`；`evidence\filter-regression.json` `passed=true`（35 项）；`evidence\filter-ui-verification.json` `passed=true`（8 项，`classes=203` = 198 目录 + 5 个当前加载的额外类）；界面见 `evidence\menu-v1.9-resources.png`。
+
+v2.0：新增世界地图（F8）。读取 `UWESeededResourceSpatialData.ResourceData`——`+40` 的 TArray，16057 条，元素步进 `0x100`；每个元素内有 3 组变体（四元数起点 `0x00` / `0x40` / `0x80`），判定四元数范数约 1、位置 `+0x20/+0x28/+0x30` 有限、缩放 `+0x40/+0x48/+0x50` 约 1，再从元素内 ASCII 指针取出 `PersistentLevel.BP_*_C_UAID_*` 类名。解析结果 `seeded map=7312 total=16057 no-name=1 no-class=0 rejected=839`，分类 metal 5479 / mineral 1794 / plant 19 / organic 17 / tech 3；范围 X `-366517.7 .. -105060.8`、Y `295707.7 .. 477950.0`、Z `-66405.6 .. 76.1`（厘米）。地图控件自绘网格、米制标签、比例尺、分类图例、玩家箭头（含朝向）与 240 点轨迹；左 HUD 显示 X/Y/Z（米）与朝向，右 HUD 显示种子点 / 已加载点数量与缩放。支持拖动平移、滚轮缩放、双击居中玩家。地图页的“世界种子点”“已加载物资”两个复选框独立控制图层；地图作为全貌视图不跟随物资筛选页分类开关。游戏内叠加层同步增加玩家坐标行。`status.json` 增加 `map_points`，`--diagnose` 增加 `map_points` / `map_bounds` / `map_first` / `map_categories`。界面见 `evidence\menu-v2.0-map.png`。
 
 | 对象 | 字段 | 偏移 |
 | --- | --- | --- |
@@ -83,11 +86,11 @@ v1.9：继续补全世界目录，manifest 接受类从 85 扩到 145，目录 1
 - 读取当前存档已加载区块中的 Actor；列表目录同时合并 `UWESeededResourceSpatialData` 世界生成表与 `Manifest_UFSFiles_Win64.txt` 资源/植物清单，尚未加载的远方物资仍显示“未加载”。2000 米是菜单允许的距离上限，实际覆盖由游戏加载范围决定。
 - 使用屏幕透明叠加窗口，切换到其他应用时自动隐藏标记。独占全屏若无法显示，可在游戏中使用无边框窗口。
 - 资源列表约每 2 秒刷新，相机约每 15 毫秒读取，资源状态每 100 毫秒读取。已采集、隐藏、正在销毁的对象均移除标记，即使对象仍留在世界中。布尔属性按各自位掩码读取。
-- 游戏内已有的其他菜单/模组可继续运行，本程序使用 F10 开关物资显示，避开已有 F8 按键。
+- 游戏内已有的其他菜单/模组可继续运行，本程序使用 F10 开关物资显示、F8 打开世界地图。
 
 ## 文件与启动
 
-本任务所有文件均在 `work\Subnautica2ResourceESP\`：
+本任务所有文件均在项目目录（仓库根）中：
 
 | 文件 | 内容 |
 | --- | --- |
@@ -109,11 +112,10 @@ v1.9：继续补全世界目录，manifest 接受类从 85 扩到 145，目录 1
 在 `E:\DSH-G` 打开 PowerShell：
 
 ```powershell
-Get-Location
-& .\work\Subnautica2ResourceESP\build.ps1
-& .\work\Subnautica2ResourceESP\ResourceESP.exe --self-test
-& .\work\Subnautica2ResourceESP\ResourceESP.exe --diagnose
-& .\work\scripts\sn2-probe.ps1 -TargetPid (Get-Process Subnautica2-Win64-Shipping).Id
+Set-Location <仓库目录>
+& .\build.ps1
+& .\ResourceESP.exe --self-test
+& .\ResourceESP.exe --diagnose
 ```
 
 构建依赖 Windows 自带 .NET Framework 4.x 编译器，运行无额外依赖。重新构建前通过菜单退出 ESP。

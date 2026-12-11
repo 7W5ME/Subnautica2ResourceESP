@@ -13,7 +13,7 @@ internal sealed class HotkeyWindow:NativeWindow,IDisposable {
     internal HotkeyWindow(){CreateHandle(new CreateParams{Caption="SN2ESP hotkeys"});}
     Func<bool> active;Native.KeyboardCallback keyboardCallback;IntPtr hook;Thread pollThread;volatile bool stopping;
     readonly HashSet<uint> held=new HashSet<uint>();
-    static int Map(uint key){return key==0x2d||key==0x24||key==0x78||key==0x75?1:key==0x79?2:key==0x76?3:0;}
+    static int Map(uint key){return key==0x2d||key==0x24||key==0x78||key==0x75?1:key==0x79?2:key==0x76?3:key==0x77?4:0;}
     internal void Start(Func<bool> inputActive){
         active=inputActive;keyboardCallback=Keyboard;
         hook=Native.SetWindowsHookExW(13,keyboardCallback,Native.GetModuleHandleW(null),0);
@@ -30,7 +30,7 @@ internal sealed class HotkeyWindow:NativeWindow,IDisposable {
         }return Native.CallNextHookEx(hook,code,message,data);
     }
     void Poll(){
-        uint[] keys={0x2d,0x24,0x78,0x75,0x76,0x79};bool[] previous=new bool[keys.Length];
+        uint[] keys={0x2d,0x24,0x78,0x75,0x76,0x79,0x77};bool[] previous=new bool[keys.Length];
         while(!stopping){for(int i=0;i<keys.Length;i++){bool down=(Native.GetAsyncKeyState((int)keys[i])&0x8000)!=0;if(down&&!previous[i]&&active())Native.PostMessageW(Handle,0x8001,new IntPtr(Map(keys[i])),new IntPtr(2));previous[i]=down;}Thread.Sleep(12);}
     }
     internal bool Register(int id,uint key){return Native.RegisterHotKey(Handle,id,0x4000,key);}
@@ -52,12 +52,12 @@ internal sealed class App:ApplicationContext {
         settings=Files.Load();engine=new Engine(delegate{return settings;});overlay=new Overlay();menu=new Menu(engine,settings);
         menu.Applied+=delegate(Settings s){settings=s;};menu.RescanRequested+=engine.Rescan;menu.QuitRequested+=Quit;
         tray=new NotifyIcon{Icon=SystemIcons.Information,Text="Subnautica 2 · 物资 ESP",Visible=true};
-        ContextMenuStrip context=new ContextMenuStrip();context.Items.Add("打开物资菜单",null,delegate{menu.ShowMenu();});context.Items.Add("开关物资显示",null,delegate{menu.ToggleEnabled();});context.Items.Add("退出",null,delegate{Quit();});tray.ContextMenuStrip=context;tray.DoubleClick+=delegate{menu.ShowMenu();};
+        ContextMenuStrip context=new ContextMenuStrip();context.Items.Add("打开世界地图",null,delegate{menu.ShowMap();});context.Items.Add("打开物资菜单",null,delegate{menu.ShowMenu();});context.Items.Add("开关物资显示",null,delegate{menu.ToggleEnabled();});context.Items.Add("退出",null,delegate{Quit();});tray.ContextMenuStrip=context;tray.DoubleClick+=delegate{menu.ShowMenu();};
         hotkeys=new HotkeyWindow();hotkeys.Pressed+=Key;
-        uint[] keys={0x2d,0x75,0x76,0x78,0x24,0x79};for(int i=0;i<keys.Length;i++)if(!hotkeys.Register(i+1,keys[i]))Files.Log("registered hotkey unavailable="+(i+1));
+        uint[] keys={0x2d,0x75,0x76,0x78,0x24,0x79,0x77};for(int i=0;i<keys.Length;i++)if(!hotkeys.Register(i+1,keys[i]))Files.Log("registered hotkey unavailable="+(i+1));
         hotkeys.Start(delegate{uint foregroundPid;Native.GetWindowThreadProcessId(Native.GetForegroundWindow(),out foregroundPid);return foregroundPid==(uint)engine.Latest.Pid||foregroundPid==Native.GetCurrentProcessId();});
         timer=new System.Windows.Forms.Timer{Interval=33};timer.Tick+=Tick;timer.Start();engine.Start();
-        menu.ShowMenu();Files.Log("UI started v1.9; CL142521 layout profiles; world resource catalog; opened-crate filter; empty-locker filter; unlocked-blueprint tech filter; grouped category/type/item filters; Insert/F6/F9/Home=menu F10=toggle F7=rescan; input-integrity="+Native.Integrity((int)Native.GetCurrentProcessId()).ToString("X"));
+        menu.ShowMenu();Files.Log("UI started v2.0; CL142521 layout profiles; world resource catalog; world map with seeded resource points and player coordinates; opened-crate filter; empty-locker filter; unlocked-blueprint tech filter; grouped category/type/item filters; Insert/F6/F9/Home=menu F8=map F10=toggle F7=rescan; input-integrity="+Native.Integrity((int)Native.GetCurrentProcessId()).ToString("X"));
         if(verifyKeyboard)StartKeyboardVerification();
     }
     void StartKeyboardVerification(){if(Interlocked.CompareExchange(ref verifying,1,0)!=0)return;Thread qa=new Thread(VerifyKeyboard){IsBackground=true,Name="SN2 keyboard verification"};qa.Start();}
@@ -87,7 +87,7 @@ internal sealed class App:ApplicationContext {
         DateTime now=DateTime.UtcNow,previous;
         if(lastKey.TryGetValue(id,out previous)&&(now-previous).TotalMilliseconds<280)return;lastKey[id]=now;
         Files.Log("key "+id+" source="+source+" menu-visible-before="+menu.Visible);
-        if(id==1){if(menu.Visible){menu.Hide();menu.FocusGame();}else menu.ShowMenu();}else if(id==2)menu.ToggleEnabled();else if(id==3)engine.Rescan();
+        if(id==1){if(menu.Visible){menu.Hide();menu.FocusGame();}else menu.ShowMenu();}else if(id==2)menu.ToggleEnabled();else if(id==3)engine.Rescan();else if(id==4)menu.ShowMap();
     }
     void Tick(object sender,EventArgs e){
         if(exiting)return;
@@ -97,7 +97,7 @@ internal sealed class App:ApplicationContext {
             Rectangle bounds=Native.GameBounds(f.Window);
             if((gameActive||menu.ContainsFocus)&&f.Camera!=null&&(DateTime.UtcNow-f.Time).TotalSeconds<1.5)overlay.Render(bounds,f,settings,menu.Visible?menu.Bounds:Rectangle.Empty);else overlay.Hide();
             timer.Interval=settings.RefreshMs;
-            if(DateTime.UtcNow>=nextEvidence){nextEvidence=DateTime.UtcNow.AddSeconds(2);Files.WriteJson("status.json",new{time=DateTimeOffset.Now.ToString("o"),version="1.9",pid=f.Pid,connected=f.Camera!=null,status=f.Status,resources=f.Resources.Length,actors=f.Actors,levels=f.Levels,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,drawn=overlay.Painter.Visible,eligible=overlay.Painter.Eligible,game_active=gameActive,enabled=settings.Enabled,shape=settings.Shape,distance=settings.MaxDistance,menu_visible=menu.Visible,input_integrity=Native.Integrity((int)Native.GetCurrentProcessId()),game_integrity=Native.Integrity(f.Pid)});}
+            if(DateTime.UtcNow>=nextEvidence){nextEvidence=DateTime.UtcNow.AddSeconds(2);Files.WriteJson("status.json",new{time=DateTimeOffset.Now.ToString("o"),version="2.0",pid=f.Pid,connected=f.Camera!=null,status=f.Status,resources=f.Resources.Length,actors=f.Actors,levels=f.Levels,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,map_points=engine.SeededMap.Length,filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,drawn=overlay.Painter.Visible,eligible=overlay.Painter.Eligible,game_active=gameActive,enabled=settings.Enabled,shape=settings.Shape,distance=settings.MaxDistance,menu_visible=menu.Visible,input_integrity=Native.Integrity((int)Native.GetCurrentProcessId()),game_integrity=Native.Integrity(f.Pid)});}
             string open=Files.PathOf("menu.request");if(File.Exists(open)){File.Delete(open);menu.ShowMenu();}
             string filterTest=Files.PathOf("verify-filters.request");if(File.Exists(filterTest)&&f.Resources.Length>0){File.Delete(filterTest);menu.VerifyFilters();}
             string capture=Files.PathOf("capture.request");if(File.Exists(capture)){File.Delete(capture);Capture(f);}
@@ -158,9 +158,19 @@ internal static class Program {
         Settings s=Files.Load();using(Engine engine=new Engine(delegate{return s;})){
             Frame f=engine.ReadOnce();Rectangle b=Native.GameBounds(f.Window);if(b.IsEmpty)b=new Rectangle(0,0,1920,1080);
             int projected=0;foreach(Resource a in f.Resources){PointF p;double d;if(f.Camera.Project(a.Position,b.Width,b.Height,out p,out d)&&a.Distance<=s.MaxDistance)projected++;}
-        Files.WriteJson("evidence/diagnostic.json",new{pid=f.Pid,status=f.Status,actors=f.Actors,levels=f.Levels,resources=f.Resources.Length,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,catalog_classes=engine.CatalogClasses,catalog_entries=engine.CatalogClasses.Select(cls=>new{cls=cls,label=Catalog.Label(cls),category=Catalog.Category(cls),form=Catalog.Form(cls)}).ToArray(),filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,tech=engine.TechTrace,projected_within_range=projected,crates=f.Resources.Where(a=>a.ClassName.IndexOf("SupplyCrate",StringComparison.OrdinalIgnoreCase)>=0||a.ClassName.IndexOf("WorldSupplyLocker",StringComparison.OrdinalIgnoreCase)>=0).Select(a=>new{actor="0x"+a.Actor.ToString("x"),cls=a.ClassName,label=a.Label}).ToArray(),camera=new{position=f.Camera.Position,pitch=f.Camera.Pitch,yaw=f.Camera.Yaw,roll=f.Camera.Roll,fov=f.Camera.Fov},player=f.Player,classes=f.Resources.GroupBy(a=>a.ClassName).Select(g=>new{cls=g.Key,label=g.First().Label,category=g.First().Category,count=g.Count(),nearest=g.Min(a=>a.Distance)}).OrderBy(g=>g.nearest).ToArray()});
+        Files.WriteJson("evidence/diagnostic.json",new{pid=f.Pid,status=f.Status,actors=f.Actors,levels=f.Levels,resources=f.Resources.Length,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,map_points=engine.SeededMap.Length,map_bounds=MapBounds(engine),map_first=engine.SeededMap.Take(8).Select(p=>new{cls=p.ClassName,label=p.Label,category=p.Category,x=p.Position.X,y=p.Position.Y,z=p.Position.Z}).ToArray(),map_categories=engine.SeededMap.GroupBy(p=>p.Category).Select(g=>new{category=g.Key,count=g.Count()}).ToArray(),catalog_classes=engine.CatalogClasses,catalog_entries=engine.CatalogClasses.Select(cls=>new{cls=cls,label=Catalog.Label(cls),category=Catalog.Category(cls),form=Catalog.Form(cls)}).ToArray(),filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,tech=engine.TechTrace,projected_within_range=projected,crates=f.Resources.Where(a=>a.ClassName.IndexOf("SupplyCrate",StringComparison.OrdinalIgnoreCase)>=0||a.ClassName.IndexOf("WorldSupplyLocker",StringComparison.OrdinalIgnoreCase)>=0).Select(a=>new{actor="0x"+a.Actor.ToString("x"),cls=a.ClassName,label=a.Label}).ToArray(),camera=new{position=f.Camera.Position,pitch=f.Camera.Pitch,yaw=f.Camera.Yaw,roll=f.Camera.Roll,fov=f.Camera.Fov},player=f.Player,classes=f.Resources.GroupBy(a=>a.ClassName).Select(g=>new{cls=g.Key,label=g.First().Label,category=g.First().Category,count=g.Count(),nearest=g.Min(a=>a.Distance)}).OrderBy(g=>g.nearest).ToArray()});
             foreach(string shape in new[]{"点","菱形","图标"})using(Bitmap im=new Bitmap(b.Width,b.Height,PixelFormat.Format32bppPArgb))using(Graphics g=Graphics.FromImage(im))using(Painter painter=new Painter()){g.Clear(Color.Transparent);Settings copy=s.Clone();copy.Shape=shape;painter.Draw(g,b.Width,b.Height,f,copy,true);im.Save(Files.PathOf("evidence/diagnostic-"+(shape=="点"?"dot":shape=="菱形"?"diamond":"icon")+".png"),ImageFormat.Png);}
         }
+    }
+    static object MapBounds(Engine engine){
+        MapPoint[] points=engine.SeededMap;if(points==null||points.Length==0)return null;
+        double minX=double.MaxValue,maxX=double.MinValue,minY=double.MaxValue,maxY=double.MinValue,minZ=double.MaxValue,maxZ=double.MinValue;
+        foreach(MapPoint point in points){
+            minX=Math.Min(minX,point.Position.X);maxX=Math.Max(maxX,point.Position.X);
+            minY=Math.Min(minY,point.Position.Y);maxY=Math.Max(maxY,point.Position.Y);
+            minZ=Math.Min(minZ,point.Position.Z);maxZ=Math.Max(maxZ,point.Position.Z);
+        }
+        return new{min_x=minX,max_x=maxX,min_y=minY,max_y=maxY,min_z=minZ,max_z=maxZ,width=maxX-minX,height=maxY-minY};
     }
 }
 }
