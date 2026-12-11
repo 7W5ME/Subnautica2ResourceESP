@@ -12,6 +12,8 @@ Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的
 
 ![内存功能页](docs/screenshot-memory.png)
 
+![玩家属性与工具电量](docs/screenshot-attributes.png)
+
 ![60 格背包](docs/screenshot-inventory-60.png)
 
 ## 功能
@@ -19,6 +21,7 @@ Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的
 - 世界地图（`F8`）：读取世界种子表，绘制 7312 个金属 / 矿物 / 植物 / 科技 / 生物材料点位；叠加 108 个兴趣点（沉船、废弃基地、黑匣子、外星结构、救生舱、改造舱、绽放节点、天使梳、利维坦）与 12 个生物群系多边形；实时显示玩家坐标、朝向与轨迹，支持拖动、缩放和图层开关。
 - 地图配置：可导入 sn2map / MapGenie 风格用户配置的 `categoryVisible`，映射到 6 个官方向导分类；点击地图底部 POI 图例可随时单独开关任一分类。
 - 内存功能（菜单第 5 页）：自定义背包容量。同时写入玩家 `UWEInventoryComponent.MaxItems`（`+0x134`）与 `UWEInventoryStorage.StorageContainers` 中对应条目的 `Capacity`（`+0x30`），把原版 23 格扩展到 5–500 格；只改前者会出现“格子变多但放不进物品”的假容量。支持自动应用、恢复原版 23、读取当前容量与 50 / 100 / 200 快捷预设。
+- 玩家属性与工具电量（v2.3）：无敌、无消耗饱食度、无消耗饥渴、无消耗氧气、不窒息五个开关；工具无限电量轮询全部存活电池与工具并顶满。只写当前进程内存，不修改存档。
 - 补给箱处理：空箱直接过滤。
 - 蓝图过滤：已解锁的科技目标不再显示；未解锁碎片保留。
 - 显示样式：点 / 菱形 / 图标三种形状；金属、矿物、植物、科技、生物材料五套内置分类图标；自定义颜色、距离、大小、透明度。
@@ -153,6 +156,23 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 
 实测：写入 100 后组件与容器均读回 100（`{"ok":true,"current":100,"container":100}`），写入 88 再写回 100 时两处同步变化；物品占用 23 格，剩余 77 格可正常拾取。容量只存在于当前进程内存，不写入存档文件；自动应用负责在每次读档后恢复。超过 200 格时背包 UI 可能超出屏幕，建议按实际分辨率选择 50–100 格。相关证据：`evidence\inventory-capacity.json`、`evidence\inventory-probe.json`、`evidence\menu-memory.png`、`evidence\game-inventory-60.png`。
 
+## 内存功能（玩家属性与工具电量）
+
+菜单第 5 页在背包容量下方新增“玩家属性”分组，六个开关都只写当前进程内存，不修改存档：
+
+| 开关 | 写入内容 | 效果 |
+| --- | --- | --- |
+| 无敌 | `UWEHealthAttributeSet` 的 6 个 `DamageMultiplier*` 全部写 0；`Health` 当前值每 100ms 钉到 `MaxHealth` | 普通 / 物理 / 电 / 热 / 冷 / 辐射伤害清零，生命保持上限 |
+| 无消耗饱食度 | `StarvationRateScalar=0`，并把 `Food` 基值 / 当前值保持为 `MaxFood` | 食物条保持满值 |
+| 无消耗饥渴 | `DehydrationRateScalar=0`，并把 `Water` 基值 / 当前值保持为 `MaxWater` | 水分条保持满值 |
+| 无消耗氧气 | `Oxygen` 当前值每 100ms 写为 `MaxOxygen` | 氧气条保持满值 |
+| 不窒息 | `SuffocationRateScalar=0`，氧气低于 1 时抬到 1 | 单独开启也不会因缺氧死亡 |
+| 工具无限电量 | 每 0.5 秒把全部存活电池 / 工具的 `EnergyLevel` 顶到 `MaxEnergyLevel`，每 30 秒重新发现 | 手电、扫描仪、修理工具、信号弹、气囊、建造工具、电池等持续满电 |
+
+属性集实例按 `Outer == 玩家 Pawn` 定位（`UWEHealthAttributeSet` / `UWESurvivalAttributeSet`），读档或重生后自动重新定位。GAS 属性数据布局为：属性偏移 `+0x8` = BaseValue，`+0xC` = CurrentValue。关闭开关时把伤害倍率与三个速率标量恢复为 1.0。`status.json` 的 `attributes` 节点、菜单状态行与 `--attributes` 都会输出当前生命 / 氧气 / 食物 / 水分与开关状态。
+
+实测（PID 24312）：开启无敌后把 `Health` 当前值写 1，2 秒内被钉回 100；开启无限电量后把电池 `EnergyLevel`（`+0x3F0`）写 50，2 秒内回到 100；食物 / 水分从 44 / 41 顶到 100 / 100 并保持；电量扫描识别 14 个存活实例（手电、扫描仪、信号弹 ×10、气囊、电池）。偏移：`UWEHealthAttributeSet` 的 `Health +0x50`、`MaxHealth +0x60`、`DamageMultiplier +0x70`（其余倍率 `+0xB0/+0xC0/+0xD0/+0x130/+0x140`）；`UWESurvivalAttributeSet` 的 `Oxygen +0x48`、`MaxOxygen +0x58`、`Food +0x68`、`MaxFood +0x78`、`StarvationRateScalar +0x88`、`Water +0x98`、`MaxWater +0xA8`、`DehydrationRateScalar +0xB8`、`SuffocationRateScalar +0xE8`；电池 / 能量单元 `EnergyLevel +0x3F0` / `MaxEnergyLevel +0x3F4`，工具 `EnergyLevel +0x4C8` / `MaxEnergyLevel +0x4CC`（均为 float）。
+
 ## 文件说明
 
 | 路径 | 说明 |
@@ -172,6 +192,7 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 | `data\sn2map-user-config.example.json` | sn2map 用户配置示例（仅分类显隐，无坐标） |
 | `data\README.md` | 数据来源、字段格式与许可说明 |
 | `docs\screenshot-memory.png` | 内存功能页截图 |
+| `docs\screenshot-attributes.png` | 玩家属性与工具无限电量截图 |
 | `docs\screenshot-inventory-60.png` | 60 格背包游戏内截图 |
 
 运行时生成（不纳入版本控制）：`settings.json`、`status.json`、`ResourceESP.log`、`evidence\`、`icons\`、`error.txt`、`*.request`。
@@ -200,6 +221,7 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 - v2.0：新增世界地图（`F8`），解析 7312 个世界种子资源坐标，实时显示玩家坐标 / 朝向 / 轨迹；游戏内 HUD 增加坐标行；`status.json` 增加 `map_points`，`--diagnose` 增加地图边界与分类统计。
 - v2.1：地图新增 108 个兴趣点与 12 个生物群系图层；POI 图例改为地图下方独立横条并支持点击开关分类；新增 sn2map 用户配置导入（`categoryVisible` → 6 类 POI）、`--import-config` 与 `import-config.request`；`status.json` 增加 `pois` / `regions`，`--diagnose` 增加 `poi_count` / `region_count` / `poi_categories` / `poi_first`。
 - v2.2：新增菜单第 5 页“内存功能”，自定义玩家背包容量。定位玩家 Pawn 的 `UWEInventoryComponent`（`InventoryId=8`），同时写入 `MaxItems`（`+0x134`）与 `UWEInventoryStorage.StorageContainers`（`+0x2F0`）中 `InventoryId=8` 条目的 `Capacity`（`+0x30`），范围 5–500；只写 `MaxItems` 会造成假容量（UI 变大但物品放不进），必须双写并读回校验。新增自动应用、恢复原版 23、读取当前与 50 / 100 / 200 快捷预设；`OpenProcess` 权限增加 `PROCESS_VM_WRITE`，新增 `WriteProcessMemory`；`status.json` 与 `--diagnose` 增加 `backpack_capacity` / `backpack_container_capacity` / `backpack_target` / `backpack_status`；新增 `--inventory-capacity`、`--set-inventory-capacity`、`--inventory-probe`。实测组件与容器 100/100 一致，88 ↔ 100 双写读回一致。
+- v2.3：内存页新增“玩家属性”分组：无敌（6 个伤害倍率写 0 + 生命钉上限）、无消耗饱食度 / 饥渴（速率标量写 0 + 食物 / 水分保持满值）、无消耗氧气（氧气钉上限）、不窒息（窒息标量写 0 + 氧气不低于 1），以及工具无限电量（缓存全部含 `EnergyLevel` / `MaxEnergyLevel` 的存活电池与工具，每 0.5 秒顶满，每 30 秒重新发现）。属性集按 `Outer == Pawn` 定位，读档 / 重生后自动重连；关闭开关恢复倍率与速率标量 1.0。菜单状态行与 `status.json.attributes` 显示生命 / 氧气 / 食物 / 水分与电量实例数；新增 `--attributes` 输出 `evidence\attributes.json`。实测无敌把生命 1 钉回 100、电池 50 顶回 100、食物 / 水分保持 100 / 100，扫描到 14 个电量实例。
 
 更完整的界面说明、筛选逻辑与实测记录见 [`docs/USAGE.zh-CN.md`](docs/USAGE.zh-CN.md)。
 
@@ -212,7 +234,7 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 
 ## English overview
 
-External resource ESP overlay for **Subnautica 2** (single-player, UE 5.7). It reads the running `Subnautica2-Win64-Shipping.exe` process, enumerates world actors and the seeded/manifest resource catalog, then draws resource markers in a transparent overlay. Features include a 198-class world catalog, three-level category/type/item filters, opened-crate and empty-locker filtering, unlocked-blueprint filtering, custom style rules, a dark borderless menu with a world map (`F8`) showing 7312 seeded resource points, 108 POIs, 12 biome polygons, live player coordinates, optional import of sn2map category-visibility configs, and a memory page that resizes the player backpack from the vanilla 23 slots to 5–500 slots by writing both `UWEInventoryComponent.MaxItems` and the matching `UWEInventoryStorage.StorageContainers` entry capacity.
+External resource ESP overlay for **Subnautica 2** (single-player, UE 5.7). It reads the running `Subnautica2-Win64-Shipping.exe` process, enumerates world actors and the seeded/manifest resource catalog, then draws resource markers in a transparent overlay. Features include a 198-class world catalog, three-level category/type/item filters, opened-crate and empty-locker filtering, unlocked-blueprint filtering, custom style rules, a dark borderless menu with a world map (`F8`) showing 7312 seeded resource points, 108 POIs, 12 biome polygons, live player coordinates, optional import of sn2map category-visibility configs, and a memory page that resizes the player backpack from the vanilla 23 slots to 5–500 slots by writing both `UWEInventoryComponent.MaxItems` and the matching `UWEInventoryStorage.StorageContainers` entry capacity. The memory page also provides god mode, no food/water/oxygen drain, no suffocation, and infinite tool battery by pinning GAS attribute values and topping up every live `EnergyLevel` / `MaxEnergyLevel` object.
 
 Requirements: Windows 10/11 x64, .NET Framework 4.x, administrator rights, game build `0.2.0.2-142521` (legacy `0.2.0.1-141370` layout also included). Build with `powershell -ExecutionPolicy Bypass -File .\build.ps1`, then run `启动物资ESP.cmd` or `launch.ps1`. Hotkeys: `Insert`/`F6`/`F9`/`Home` menu, `F8` world map, `F10` toggle markers, `F7` rescan. Backpack capacity CLI: `--inventory-capacity`, `--set-inventory-capacity <n>`.
 

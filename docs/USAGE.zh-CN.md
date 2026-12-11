@@ -41,6 +41,8 @@ v2.1：地图新增兴趣点与生物群系图层。`data\pois.json` 收录 108 
 
 v2.2：新增菜单第 5 页“⚙ 内存功能”，自定义玩家背包容量。玩家背包是 Pawn 上的 `UWEInventoryComponent`（实例名 `InventoryComponent`，`InventoryId=8`），程序同时写入两处上限，范围 5–500：`UWEInventoryComponent.MaxItems`（`+0x134`，`int32`）与 `UWEInventoryStorage.StorageContainers`（`+0x2F0`，元素 `0x38`）中 `InventoryId=8` 条目的 `Capacity`（`+0x30`，`int32`）。只写 `MaxItems` 时 UI 会显示更多格子，但容器仍按 23 格判定已满，物品放不进去；本版本双写并读回校验，任一处不一致即报“写入失败”。原版容量 23；实测组件与容器均为 100，23 件物品占用后仍有 77 格可用；写入 88 再写回 100 时两处同步变化。写入通过 `WriteProcessMemory` 完成，`OpenProcess` 权限为 `PROCESS_VM_READ|PROCESS_VM_WRITE|PROCESS_VM_OPERATION|PROCESS_QUERY_INFORMATION`（`0x438`）。页面提供“应用容量”“恢复原版 23”“读取当前”与 50 / 100 / 200 快捷按钮，并可勾选“进入存档后自动应用”：ESP 每 2 秒检查组件与容器两个值，发现任一被读档或游戏重置时自动重写。`settings.json` 持久化 `BackpackCapacity` 与 `BackpackAutoApply`；`status.json` 增加 `backpack_capacity` / `backpack_container_capacity` / `backpack_target` / `backpack_status`。命令行：`--inventory-capacity` 读取（输出 `current` 与 `container`），`--set-inventory-capacity <n>` 双写（输出 `before/after/container_before/container_after`），`--inventory-probe` 输出 `evidence\inventory-probe.json`（含 `UWEInventoryComponent` 全部属性偏移）。验证见 `evidence\inventory-capacity.json`、`evidence\menu-memory.png`、`evidence\game-inventory-60.png`。
 
+v2.3：内存页新增“玩家属性”分组与工具无限电量。属性集实例按 `Outer == 玩家 Pawn` 定位：`UWEHealthAttributeSet`（`Health +0x50`、`MaxHealth +0x60`、`DamageMultiplier +0x70`、其余倍率 `+0xB0/+0xC0/+0xD0/+0x130/+0x140`）与 `UWESurvivalAttributeSet`（`Oxygen +0x48`、`MaxOxygen +0x58`、`Food +0x68`、`MaxFood +0x78`、`StarvationRateScalar +0x88`、`Water +0x98`、`MaxWater +0xA8`、`DehydrationRateScalar +0xB8`、`SuffocationRateScalar +0xE8`）。GAS 属性数据按属性偏移 `+0x8` 读 BaseValue、`+0xC` 读 CurrentValue。无敌把 6 个伤害倍率写 0 并每 100ms 把 `Health` 当前值钉到 `MaxHealth`；无消耗饱食度 / 饥渴把 `StarvationRateScalar` / `DehydrationRateScalar` 写 0，并把 `Food` / `Water` 的基值与当前值保持为 `MaxFood` / `MaxWater`（实测仅写速率标量时食物与水仍会缓慢下降，因此增加数值保持）；无消耗氧气每 100ms 把 `Oxygen` 当前值写为 `MaxOxygen`；不窒息把 `SuffocationRateScalar` 写 0，并在氧气低于 1 时抬到 1。关闭开关时恢复伤害倍率与速率标量 1.0。工具无限电量扫描全部存活对象中带 `EnergyLevel` / `MaxEnergyLevel` 属性的类（实测 8 类：手电、扫描仪、修理工具、信号弹、气囊、建造工具、电池、能量单元），电池 / 能量单元偏移为 `+0x3F0/+0x3F4`，工具为 `+0x4C8/+0x4CC`（均为 float）；首次与每 30 秒重新发现实例，每 0.5 秒把低于上限的值顶满。实测写入 `Health=1` 后 2 秒内回到 100，电池写入 50 后 2 秒内回到 100，食物 / 水分从 44 / 41 顶到 100 / 100 并保持；扫描到 14 个电量实例。`status.json` 新增 `attributes` 节点（开关、生命、氧气、食物、水分、电量实例数与状态），菜单状态行同步显示；新增命令行 `--attributes` 输出 `evidence\attributes.json`。验证见 `evidence\attributes.json`、`evidence\menu-attributes.png`。
+
 | 对象 | 字段 | 偏移 |
 | --- | --- | --- |
 | `BP_WorldSupplyLocker_C` | `StartupItems` / `Inventory` / `SaveComponent` / `bStartupItemsHaveBeenAdded` | 728 / 752 / 760 / 768 |
@@ -48,6 +50,13 @@ v2.2：新增菜单第 5 页“⚙ 内存功能”，自定义玩家背包容量
 | `UWEInventoryStorage` | `StorageContainers`（TArray，元素 0x38）/ 物品真值表 | 752（`0x2F0`）/ `0x410` |
 | 容器条目（0x38） | InventoryId / Capacity | +0x00 / +0x30 |
 | 物品表元素（0x40） | InventoryId / ItemType / 数量 / flags | +0x0C / +0x20 / +0x28 / +0x2C |
+| `UWEHealthAttributeSet` | Health / MaxHealth / DamageMultiplier | 80（`0x50`）/ 96（`0x60`）/ 112（`0x70`） |
+| `UWEHealthAttributeSet` | DamageMultiplierRadiation / Electrical / Physical / Cold / Heat | `0xB0` / `0xC0` / `0xD0` / `0x130` / `0x140` |
+| `UWESurvivalAttributeSet` | Oxygen / MaxOxygen / Food / MaxFood | `0x48` / `0x58` / `0x68` / `0x78` |
+| `UWESurvivalAttributeSet` | StarvationRateScalar / Water / MaxWater / DehydrationRateScalar / SuffocationRateScalar | `0x88` / `0x98` / `0xA8` / `0xB8` / `0xE8` |
+| GAS 属性数据 | BaseValue / CurrentValue | 属性偏移 `+0x8` / `+0xC` |
+| 电池 / 能量单元 | EnergyLevel / MaxEnergyLevel | `0x3F0` / `0x3F4`（float） |
+| 工具 | EnergyLevel / MaxEnergyLevel | `0x4C8` / `0x4CC`（float） |
 | `BP_*` 科技实体 | `UWEAssetData` 组件 | 760（按类名解析） |
 | `UWEAssetDataComponent` | `AssetUserData`（TArray） | 128 |
 | `UWEAssetUserData` | `DataAssets`（TArray，元素为 `UWEScanData`） | 40 |
@@ -98,6 +107,19 @@ v2.2：新增菜单第 5 页“⚙ 内存功能”，自定义玩家背包容量
 本功能会同时写入 `MaxItems` 与存储容器上限：前者控制物品放入校验，后者控制容器与背包 UI 的可用格数。只改 `MaxItems` 会造成“看得见新格子但放不进物品”的假容量；只改容器则可能被组件校验拒绝。状态行与 `status.json` 的 `backpack_capacity` / `backpack_container_capacity` 都应等于目标值。
 
 容量只存在于当前游戏进程内存，不写入存档文件；退出游戏后恢复原版。数值过大时背包 UI 可能超出屏幕，建议 50–100 格。若状态显示“未找到玩家背包”或“容器上限未找到”，先进入存档并等待 1–2 秒，或按 `F7` 重新扫描。
+
+## 玩家属性与工具无限电量
+
+1. 打开菜单 → 第 5 页“⚙ 内存功能”，滚动到“玩家属性”分组。
+2. 按需勾选：无敌 / 无消耗饱食度 / 无消耗饥渴 / 无消耗氧气 / 不窒息 / 工具无限电量。勾选立即写入当前进程，取消勾选立即恢复对应倍率与速率标量。
+3. 状态行显示当前生命、氧气、食物、水分与已启用项；“工具无限电量”显示“已充满 N 个工具 / 电池”。
+4. 读档、死亡重生或切换存档后，程序会自动重新定位属性集与电量实例，无需重新勾选。
+
+无敌会把 `DamageMultiplier`、`DamageMultiplierPhysical/Electrical/Heat/Cold/Radiation` 六个倍率写 0，并把 `Health` 当前值每 100ms 钉到 `MaxHealth`；如果只写倍率，仍可能被脚本伤害或环境秒杀，因此加了生命钉上限。无消耗饱食度 / 饥渴除了把速率标量写 0，还会把 `Food` / `Water` 保持满值——实测只写标量时食物和水仍会缓慢下降。无消耗氧气把氧气钉在上限；不窒息单独开启时氧气可以正常消耗，但低于 1 会被抬回 1，不会进入溺水伤害。关闭开关会恢复六个伤害倍率与三个速率标量为 1.0，但不会恢复已经顶满的食物 / 水分 / 氧气数值。
+
+工具无限电量不依赖固定的工具列表：首次启用与每 30 秒扫描全部存活对象，缓存所有带 `EnergyLevel` / `MaxEnergyLevel` 属性的实例，随后每 0.5 秒把低于 `MaxEnergyLevel` 的 `EnergyLevel` 写满。实测覆盖手电、扫描仪、修理工具、信号弹、气囊、建造工具、电池与能量单元；当前存档识别 14 个实例。电量修改只对当前进程生效，退出游戏或读档后由游戏恢复存档值，重新进档会再次顶满。
+
+验证记录：`evidence\attributes.json`、`evidence\menu-attributes.png`。命令行 `--attributes` 可在不打开菜单时读取当前值并写入该 JSON。
 
 ## 当前版本与数据范围
 

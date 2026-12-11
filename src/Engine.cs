@@ -32,6 +32,10 @@ internal sealed class Reader:IDisposable {
         byte[] b=BitConverter.GetBytes(value);UIntPtr written;
         return Native.WriteProcessMemory(Handle,(IntPtr)(long)p,b,(UIntPtr)b.Length,out written)&&written.ToUInt64()==(ulong)b.Length;
     }
+    internal bool WFloat(ulong p,float value) {
+        byte[] b=BitConverter.GetBytes(value);UIntPtr written;
+        return Native.WriteProcessMemory(Handle,(IntPtr)(long)p,b,(UIntPtr)b.Length,out written)&&written.ToUInt64()==(ulong)b.Length;
+    }
     internal V3 Vec(ulong p) { byte[] b=Read(p,24);return new V3(BitConverter.ToDouble(b,0),BitConverter.ToDouble(b,8),BitConverter.ToDouble(b,16)); }
     internal string NameIndex(uint idx) {
         string text;if(names.TryGetValue(idx,out text))return text;
@@ -98,6 +102,12 @@ internal sealed class Engine:IDisposable {
     ulong backpackPtr,backpackClass,backpackPawn,backpackContainerField;int backpackMaxOffset,backpackId;
     int pendingCapacity,knownCapacity,knownContainerCapacity,knownTarget;string backpackStatus="";
     long nextCapacityRead,nextCapacityAuto;
+    ulong healthSet,survivalSet;long nextAttributeDiscover,nextAttributeSync,nextBatterySync;
+    bool godApplied,foodApplied,waterApplied,suffocationApplied;
+    float playerHealth,playerMaxHealth,playerOxygen,playerMaxOxygen,playerFood,playerWater;
+    int energyObjects;string attributeStatus="",batteryStatus="";
+    readonly HashSet<ulong> energyPtrs=new HashSet<ulong>();
+    long nextEnergyDiscover;ulong energyPawn;
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     static long NowMs(){return (long)(DateTime.UtcNow-Epoch).TotalMilliseconds;}
     Resource[] tracked=new Resource[0];int actorCount,levelCount,scanMs,filteredGathered,filteredHidden,filteredOpened,filteredEmpty,filteredUnlocked;
@@ -250,6 +260,209 @@ internal sealed class Engine:IDisposable {
             pendingCapacity=s.BackpackCapacity;nextCapacityAuto=now+2000;
         }
     }
+    static int PropOffset(Dictionary<string,int> props,string name,int fallback) {
+        int value;return props!=null&&props.TryGetValue(name,out value)?value:fallback;
+    }
+    static bool EnergyValue(float value) {
+        return !float.IsNaN(value) && !float.IsInfinity(value) && value>=-1000000 && value<1e7;
+    }
+    bool ValidPlayerAttributeSet(ulong set,string className) {
+        if(set<65536||set>=0x7FF000000000UL)return false;
+        try { return r.Q(set+0x20)==pawn && r.ClassName(r.Q(set+0x10))==className; } catch { return false; }
+    }
+    void EnsureAttributeSets() {
+        bool healthOk=ValidPlayerAttributeSet(healthSet,"UWEHealthAttributeSet");
+        bool survivalOk=ValidPlayerAttributeSet(survivalSet,"UWESurvivalAttributeSet");
+        if(healthOk&&survivalOk)return;
+        long now=NowMs();if(now<nextAttributeDiscover)return;nextAttributeDiscover=now+2000;
+        ulong foundHealth=0,foundSurvival=0;
+        foreach(ulong o in r.AllObjects()) {
+            if(o<65536||o>=0x7FF000000000UL)continue;
+            ulong cp;try{cp=r.Q(o+0x10);}catch{continue;}
+            string cn;try{cn=r.ClassName(cp);}catch{continue;}
+            if(cn!="UWEHealthAttributeSet"&&cn!="UWESurvivalAttributeSet")continue;
+            if(r.Q(o+0x20)!=pawn)continue;
+            string nm;try{nm=r.Name(o);}catch{nm="";}
+            if(nm.StartsWith("Default__",StringComparison.Ordinal))continue;
+            if(cn=="UWEHealthAttributeSet")foundHealth=o;else foundSurvival=o;
+            if(foundHealth!=0&&foundSurvival!=0)break;
+        }
+        if(foundHealth!=0)healthSet=foundHealth;
+        if(foundSurvival!=0)survivalSet=foundSurvival;
+        if(foundHealth!=0||foundSurvival!=0)Files.Log("attribute sets: health=0x"+healthSet.ToString("X")+" survival=0x"+survivalSet.ToString("X")+" pawn=0x"+pawn.ToString("X"));
+    }
+    float AttrCurrent(ulong set,int offset) {
+        if(set==0)return 0;
+        return BitConverter.ToSingle(r.Read(set+(ulong)offset+12,4),0);
+    }
+    bool SetAttr(ulong set,int offset,float value) {
+        bool baseWrite=r.WFloat(set+(ulong)offset+8,value);
+        bool currentWrite=r.WFloat(set+(ulong)offset+12,value);
+        return baseWrite&&currentWrite;
+    }
+    void UpdateAttributes(Settings s,long now) {
+        if(s==null)return;
+        bool active=s.GodMode||s.NoFoodDrain||s.NoWaterDrain||s.NoOxygenDrain||s.NoSuffocation;
+        if(now<nextAttributeSync)return;nextAttributeSync=now+100;
+        try {
+            EnsureAttributeSets();
+            if(healthSet==0&&survivalSet==0){attributeStatus="等待玩家属性集 / 进入存档";return;}
+            if(healthSet!=0) {
+                Dictionary<string,int> hp=r.Props(r.Q(healthSet+0x10));
+                int healthOff=PropOffset(hp,"Health",0x50),maxHealthOff=PropOffset(hp,"MaxHealth",0x60);
+                playerHealth=AttrCurrent(healthSet,healthOff);
+                playerMaxHealth=AttrCurrent(healthSet,maxHealthOff);
+                List<int> multipliers=new List<int>();
+                foreach(KeyValuePair<string,int> pair in hp)
+                    if(pair.Key.StartsWith("DamageMultiplier",StringComparison.Ordinal))multipliers.Add(pair.Value);
+                if(s.GodMode) {
+                    foreach(int offset in multipliers)SetAttr(healthSet,offset,0f);
+                    if(playerMaxHealth>0) {
+                        r.WFloat(healthSet+(ulong)healthOff+12,playerMaxHealth);
+                        playerHealth=AttrCurrent(healthSet,healthOff);
+                    }
+                    godApplied=true;
+                } else if(godApplied) {
+                    foreach(int offset in multipliers)SetAttr(healthSet,offset,1f);
+                    godApplied=false;
+                }
+            }
+            if(survivalSet!=0) {
+                Dictionary<string,int> sv=r.Props(r.Q(survivalSet+0x10));
+                int oxygenOff=PropOffset(sv,"Oxygen",0x48),maxOxygenOff=PropOffset(sv,"MaxOxygen",0x58);
+                int foodOff=PropOffset(sv,"Food",0x68);
+                int maxFoodOff=PropOffset(sv,"MaxFood",0x78);
+                int starvationOff=PropOffset(sv,"StarvationRateScalar",0x88);
+                int waterOff=PropOffset(sv,"Water",0x98);
+                int maxWaterOff=PropOffset(sv,"MaxWater",0xA8);
+                int dehydrationOff=PropOffset(sv,"DehydrationRateScalar",0xB8);
+                int suffocationOff=PropOffset(sv,"SuffocationRateScalar",0xE8);
+                playerFood=AttrCurrent(survivalSet,foodOff);
+                playerWater=AttrCurrent(survivalSet,waterOff);
+                playerOxygen=AttrCurrent(survivalSet,oxygenOff);
+                playerMaxOxygen=AttrCurrent(survivalSet,maxOxygenOff);
+                if(s.NoFoodDrain) {
+                    SetAttr(survivalSet,starvationOff,0f);
+                    float maxFood=AttrCurrent(survivalSet,maxFoodOff);
+                    if(maxFood>0) {
+                        r.WFloat(survivalSet+(ulong)foodOff+8,maxFood);
+                        r.WFloat(survivalSet+(ulong)foodOff+12,maxFood);
+                        playerFood=AttrCurrent(survivalSet,foodOff);
+                    }
+                    foodApplied=true;
+                }
+                else if(foodApplied) { SetAttr(survivalSet,starvationOff,1f);foodApplied=false; }
+                if(s.NoWaterDrain) {
+                    SetAttr(survivalSet,dehydrationOff,0f);
+                    float maxWater=AttrCurrent(survivalSet,maxWaterOff);
+                    if(maxWater>0) {
+                        r.WFloat(survivalSet+(ulong)waterOff+8,maxWater);
+                        r.WFloat(survivalSet+(ulong)waterOff+12,maxWater);
+                        playerWater=AttrCurrent(survivalSet,waterOff);
+                    }
+                    waterApplied=true;
+                }
+                else if(waterApplied) { SetAttr(survivalSet,dehydrationOff,1f);waterApplied=false; }
+                if(s.NoSuffocation) {
+                    SetAttr(survivalSet,suffocationOff,0f);
+                    if(AttrCurrent(survivalSet,oxygenOff)<1f)r.WFloat(survivalSet+(ulong)oxygenOff+12,1f);
+                    suffocationApplied=true;
+                }
+                else if(suffocationApplied) { SetAttr(survivalSet,suffocationOff,1f);suffocationApplied=false; }
+                if(s.NoOxygenDrain) {
+                    float maxOxygen=AttrCurrent(survivalSet,maxOxygenOff);
+                    if(maxOxygen>0)r.WFloat(survivalSet+(ulong)oxygenOff+12,maxOxygen);
+                    playerOxygen=AttrCurrent(survivalSet,oxygenOff);
+                }
+            }
+            List<string> states=new List<string>();
+            if(s.GodMode)states.Add("无敌");
+            if(s.NoFoodDrain)states.Add("饱食度");
+            if(s.NoWaterDrain)states.Add("水分");
+            if(s.NoOxygenDrain)states.Add("氧气");
+            if(s.NoSuffocation)states.Add("不窒息");
+            attributeStatus=states.Count>0?"已启用 "+string.Join(" / ",states.ToArray()):"玩家属性未启用";
+        } catch(Exception e) {
+            attributeStatus=e.Message;Files.Log("attributes: "+e.Message);
+        }
+    }
+    bool TopEnergy(ulong o,int energyOffset,int maxOffset) {
+        float directMax=BitConverter.ToSingle(r.Read(o+(ulong)maxOffset,4),0);
+        if(EnergyValue(directMax)&&directMax>0) {
+            float current=BitConverter.ToSingle(r.Read(o+(ulong)energyOffset,4),0);
+            if(EnergyValue(current)&&current+0.01f<directMax)r.WFloat(o+(ulong)energyOffset,directMax);
+            return true;
+        }
+        float gasMax=BitConverter.ToSingle(r.Read(o+(ulong)maxOffset+12,4),0);
+        if(EnergyValue(gasMax)&&gasMax>0) {
+            float current=BitConverter.ToSingle(r.Read(o+(ulong)energyOffset+12,4),0);
+            if(EnergyValue(current)&&current+0.01f<gasMax) {
+                r.WFloat(o+(ulong)energyOffset+8,gasMax);
+                r.WFloat(o+(ulong)energyOffset+12,gasMax);
+            }
+            return true;
+        }
+        return false;
+    }
+    void DiscoverEnergyObjects() {
+        Stopwatch watch=Stopwatch.StartNew();
+        energyPtrs.Clear();
+        foreach(ulong o in r.AllObjects()) {
+            if(o<65536||o>=0x7FF000000000UL)continue;
+            ulong cp;try{cp=r.Q(o+0x10);}catch{continue;}
+            Dictionary<string,int> props;try{props=r.Props(cp);}catch{continue;}
+            int energyOffset,maxOffset;
+            if(!props.TryGetValue("EnergyLevel",out energyOffset)||!props.TryGetValue("MaxEnergyLevel",out maxOffset))continue;
+            string nm;try{nm=r.Name(o);}catch{nm="";}
+            if(nm.StartsWith("Default__",StringComparison.Ordinal))continue;
+            energyPtrs.Add(o);
+        }
+        Files.Log("energy objects="+energyPtrs.Count+" scan="+watch.ElapsedMilliseconds+"ms");
+    }
+    void UpdateBattery(Settings s,long now) {
+        if(s==null||!s.InfiniteBattery) {
+            if(energyObjects!=0||batteryStatus.Length>0||energyPtrs.Count>0){energyObjects=0;batteryStatus="";energyPtrs.Clear();nextEnergyDiscover=0;}
+            return;
+        }
+        try {
+            if(now>=nextEnergyDiscover||energyPawn!=pawn) {
+                DiscoverEnergyObjects();nextEnergyDiscover=now+30000;energyPawn=pawn;
+            }
+            if(now<nextBatterySync)return;nextBatterySync=now+500;
+            int topped=0;List<ulong> dead=null;
+            foreach(ulong o in energyPtrs) {
+                ulong cp;try{cp=r.Q(o+0x10);}catch{continue;}
+                Dictionary<string,int> props;try{props=r.Props(cp);}catch{continue;}
+                int energyOffset,maxOffset;
+                if(!props.TryGetValue("EnergyLevel",out energyOffset)||!props.TryGetValue("MaxEnergyLevel",out maxOffset)) {
+                    if(dead==null)dead=new List<ulong>();
+                    dead.Add(o);continue;
+                }
+                if(TopEnergy(o,energyOffset,maxOffset))topped++;
+            }
+            if(dead!=null)foreach(ulong o in dead)energyPtrs.Remove(o);
+            energyObjects=topped;
+            batteryStatus=topped>0?"已充满 "+topped+" 个工具 / 电池":"未发现可充电物品";
+        } catch(Exception e) {
+            batteryStatus=e.Message;Files.Log("battery: "+e.Message);
+        }
+    }
+    internal Frame ReadAttributesOnce(Settings s) {
+        Attach();
+        long now=NowMs();
+        nextAttributeDiscover=0;nextAttributeSync=0;nextBatterySync=0;
+        UpdateAttributes(s,now);
+        UpdateBattery(s,now);
+        Files.Log("attributes once: pawn=0x"+pawn.ToString("X")+" healthSet=0x"+healthSet.ToString("X")+" survivalSet=0x"+survivalSet.ToString("X")+" status="+attributeStatus);
+        return new Frame {
+            Time=DateTime.UtcNow,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,
+            PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,
+            GodMode=s!=null&&s.GodMode,NoFoodDrain=s!=null&&s.NoFoodDrain,NoWaterDrain=s!=null&&s.NoWaterDrain,
+            NoOxygenDrain=s!=null&&s.NoOxygenDrain,NoSuffocation=s!=null&&s.NoSuffocation,InfiniteBattery=s!=null&&s.InfiniteBattery,
+            EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,
+            Pid=pid,Status="已连接当前存档"
+        };
+    }
     internal Dictionary<string,Dictionary<string,int>> InventoryClassProperties() {
         if(r==null)Attach();
         Dictionary<string,Dictionary<string,int>> result=new Dictionary<string,Dictionary<string,int>>(StringComparer.Ordinal);
@@ -280,6 +493,7 @@ internal sealed class Engine:IDisposable {
         }
         if(!layout)throw new InvalidDataException("当前游戏版本与资源配置不匹配（需更新读取配置）");
         Files.Log("attached pid="+pid+" base=0x"+b.ToString("X")+" objects="+r.Count);
+        healthSet=survivalSet=0;energyPtrs.Clear();nextAttributeDiscover=0;nextEnergyDiscover=0;energyPawn=0;
         FindPlayer();
         try{BuildWorldCatalog();}catch(Exception e){Files.Log("catalog: "+e.Message);}
         try{RefreshUnlockedBlueprints();}catch(Exception e){Files.Log("unlocks: "+e.Message);}
@@ -625,9 +839,11 @@ internal sealed class Engine:IDisposable {
                 Camera camera=ReadCamera();V3 player=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);
                 Settings s=getSettings();long now=clock.ElapsedMilliseconds;
                 UpdateBackpack(s,now);
+                UpdateAttributes(s,now);
+                UpdateBattery(s,now);
                 if(forceScan||now>=nextScan) { forceScan=false;Scan(s,player);nextScan=clock.ElapsedMilliseconds+2000;nextUpdate=0; }
                 if(now>=nextUpdate) { resources=UpdateResources(player);nextUpdate=clock.ElapsedMilliseconds+100; }
-                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
                 lastError="";Thread.Sleep(15);
             } catch(Exception e) {
                 Latest=new Frame{Status=e.Message};if(lastError!=e.Message){Files.Log(e.ToString());lastError=e.Message;}
@@ -639,9 +855,10 @@ internal sealed class Engine:IDisposable {
         if(r!=null)r.Dispose();
     }
     internal Frame ReadOnce() {
-        Attach();Camera c=ReadCamera();V3 p=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);Scan(getSettings(),p);
-        UpdateBackpack(getSettings(),0);
-        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+        Attach();Settings s=getSettings();Camera c=ReadCamera();V3 p=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);Scan(s,p);
+        long now=NowMs();
+        UpdateBackpack(s,now);UpdateAttributes(s,now);UpdateBattery(s,now);
+        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
     }
     public void Dispose() {stop=true;if(thread!=null){thread.Join(3000);}else{if(r!=null)r.Dispose();}}
 }

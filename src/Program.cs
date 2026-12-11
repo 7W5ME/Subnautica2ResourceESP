@@ -57,7 +57,7 @@ internal sealed class App:ApplicationContext {
         uint[] keys={0x2d,0x75,0x76,0x78,0x24,0x79,0x77};for(int i=0;i<keys.Length;i++)if(!hotkeys.Register(i+1,keys[i]))Files.Log("registered hotkey unavailable="+(i+1));
         hotkeys.Start(delegate{uint foregroundPid;Native.GetWindowThreadProcessId(Native.GetForegroundWindow(),out foregroundPid);return foregroundPid==(uint)engine.Latest.Pid||foregroundPid==Native.GetCurrentProcessId();});
         timer=new System.Windows.Forms.Timer{Interval=33};timer.Tick+=Tick;timer.Start();engine.Start();
-        menu.ShowMenu();Files.Log("UI started v2.2; CL142521 layout profiles; world resource catalog; world map with seeded resource points, POIs, biome polygons and player coordinates; sn2map config import; opened-crate filter; empty-locker filter; unlocked-blueprint tech filter; grouped category/type/item filters; custom backpack capacity (MaxItems + storage container capacity); Insert/F6/F9/Home=menu F8=map F10=toggle F7=rescan; input-integrity="+Native.Integrity((int)Native.GetCurrentProcessId()).ToString("X"));
+        menu.ShowMenu();Files.Log("UI started v2.3; CL142521 layout profiles; world resource catalog; world map with seeded resource points, POIs, biome polygons and player coordinates; sn2map config import; opened-crate filter; empty-locker filter; unlocked-blueprint tech filter; grouped category/type/item filters; custom backpack capacity (MaxItems + storage container capacity); player attributes (god mode, no food/water/oxygen drain, no suffocation) and infinite tool battery; Insert/F6/F9/Home=menu F8=map F10=toggle F7=rescan; input-integrity="+Native.Integrity((int)Native.GetCurrentProcessId()).ToString("X"));
         if(verifyKeyboard)StartKeyboardVerification();
     }
     void StartKeyboardVerification(){if(Interlocked.CompareExchange(ref verifying,1,0)!=0)return;Thread qa=new Thread(VerifyKeyboard){IsBackground=true,Name="SN2 keyboard verification"};qa.Start();}
@@ -97,7 +97,7 @@ internal sealed class App:ApplicationContext {
             Rectangle bounds=Native.GameBounds(f.Window);
             if((gameActive||menu.ContainsFocus)&&f.Camera!=null&&(DateTime.UtcNow-f.Time).TotalSeconds<1.5)overlay.Render(bounds,f,settings,menu.Visible?menu.Bounds:Rectangle.Empty);else overlay.Hide();
             timer.Interval=settings.RefreshMs;
-            if(DateTime.UtcNow>=nextEvidence){nextEvidence=DateTime.UtcNow.AddSeconds(2);Files.WriteJson("status.json",new{time=DateTimeOffset.Now.ToString("o"),version="2.2",pid=f.Pid,connected=f.Camera!=null,status=f.Status,resources=f.Resources.Length,actors=f.Actors,levels=f.Levels,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,map_points=engine.SeededMap.Length,pois=engine.MapPois.Length,regions=engine.MapRegions.Length,backpack_capacity=f.BackpackCapacity,backpack_container_capacity=f.BackpackContainerCapacity,backpack_target=f.BackpackTarget,backpack_status=f.BackpackStatus,filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,drawn=overlay.Painter.Visible,eligible=overlay.Painter.Eligible,game_active=gameActive,enabled=settings.Enabled,shape=settings.Shape,distance=settings.MaxDistance,menu_visible=menu.Visible,input_integrity=Native.Integrity((int)Native.GetCurrentProcessId()),game_integrity=Native.Integrity(f.Pid)});}
+            if(DateTime.UtcNow>=nextEvidence){nextEvidence=DateTime.UtcNow.AddSeconds(2);Files.WriteJson("status.json",new{time=DateTimeOffset.Now.ToString("o"),version="2.3",pid=f.Pid,connected=f.Camera!=null,status=f.Status,resources=f.Resources.Length,actors=f.Actors,levels=f.Levels,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,map_points=engine.SeededMap.Length,pois=engine.MapPois.Length,regions=engine.MapRegions.Length,backpack_capacity=f.BackpackCapacity,backpack_container_capacity=f.BackpackContainerCapacity,backpack_target=f.BackpackTarget,backpack_status=f.BackpackStatus,filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,drawn=overlay.Painter.Visible,eligible=overlay.Painter.Eligible,game_active=gameActive,enabled=settings.Enabled,shape=settings.Shape,distance=settings.MaxDistance,menu_visible=menu.Visible,attributes=new{god=settings.GodMode,food=settings.NoFoodDrain,water=settings.NoWaterDrain,oxygen=settings.NoOxygenDrain,suffocation=settings.NoSuffocation,battery=settings.InfiniteBattery,health=f.PlayerHealth,max_health=f.PlayerMaxHealth,oxygen_value=f.PlayerOxygen,max_oxygen=f.PlayerMaxOxygen,food_value=f.PlayerFood,water_value=f.PlayerWater,status=f.AttributeStatus,battery_status=f.BatteryStatus,energy_objects=f.EnergyObjects},input_integrity=Native.Integrity((int)Native.GetCurrentProcessId()),game_integrity=Native.Integrity(f.Pid)});}
             string open=Files.PathOf("menu.request");if(File.Exists(open)){File.Delete(open);menu.ShowMenu();}
             string memoryRequest=Files.PathOf("memory.request");if(File.Exists(memoryRequest)){File.Delete(memoryRequest);menu.ShowMemory();}
             string filterTest=Files.PathOf("verify-filters.request");if(File.Exists(filterTest)&&f.Resources.Length>0){File.Delete(filterTest);menu.VerifyFilters();}
@@ -133,6 +133,7 @@ internal static class Program {
             if(args.Contains("--diagnose")){Diagnose();return 0;}
             if(args.Contains("--inventory-probe")){InventoryProbe();return 0;}
             if(args.Contains("--inventory-capacity")){InventoryCapacity();return 0;}
+            if(args.Contains("--attributes")){Attributes();return 0;}
             int capacityIndex=Array.IndexOf(args,"--set-inventory-capacity");
             if(capacityIndex>=0&&capacityIndex+1<args.Length){SetInventoryCapacity(int.Parse(args[capacityIndex+1]));return 0;}
             int configIndex=Array.IndexOf(args,"--import-config");
@@ -192,6 +193,21 @@ internal static class Program {
             int container;
             int current=engine.ReadBackpackCapacity(out container);
             Files.WriteJson("evidence/inventory-capacity.json",new{ok=true,current=current,container=container});
+        }
+    }
+    static void Attributes(){
+        Settings s=Files.Load();
+        using(Engine engine=new Engine(delegate{return s;})) {
+            Frame f=engine.ReadAttributesOnce(s);
+            Files.WriteJson("evidence/attributes.json",new{
+                ok=true,pid=f.Pid,
+                health=f.PlayerHealth,max_health=f.PlayerMaxHealth,
+                oxygen=f.PlayerOxygen,max_oxygen=f.PlayerMaxOxygen,
+                food=f.PlayerFood,water=f.PlayerWater,
+                god=f.GodMode,food_off=f.NoFoodDrain,water_off=f.NoWaterDrain,
+                oxygen_off=f.NoOxygenDrain,suffocation_off=f.NoSuffocation,battery=f.InfiniteBattery,
+                energy_objects=f.EnergyObjects,status=f.AttributeStatus,battery_status=f.BatteryStatus
+            });
         }
     }
     static void SetInventoryCapacity(int capacity){

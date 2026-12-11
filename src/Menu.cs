@@ -44,6 +44,8 @@ internal sealed class Menu:Form {
     readonly NumericUpDown backpackCapacity=new NumericUpDown();
     readonly CheckBox backpackAuto=new CheckBox();
     readonly Label backpackStatus=new Label();
+    readonly CheckBox godMode=new CheckBox(),noFoodDrain=new CheckBox(),noWaterDrain=new CheckBox(),noOxygenDrain=new CheckBox(),noSuffocation=new CheckBox(),infiniteBattery=new CheckBox();
+    readonly Label attributeStatus=new Label();
     readonly Dictionary<string,CheckBox> checks=new Dictionary<string,CheckBox>();
     readonly Dictionary<string,NumericUpDown> numbers=new Dictionary<string,NumericUpDown>();
     readonly System.Windows.Forms.Timer statusTimer=new System.Windows.Forms.Timer();
@@ -211,7 +213,35 @@ internal sealed class Menu:Form {
         backpackStatus.Width=650;backpackStatus.Height=48;backpackStatus.ForeColor=Color.FromArgb(146,196,211);backpackStatus.Text="当前容量：读取中…";
         body.Controls.Add(backpackStatus);
         body.Controls.Add(new Label{Text="说明：原版背包为 23 格，建议设置在 40–100 格；设置过大时背包窗口可能超出屏幕。修改只对当前运行生效，勾选自动应用后每次进入存档会重新写入。",Width=650,Height=52,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
+        body.Controls.Add(new Label{Text="玩家属性",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
+        body.Controls.Add(new Label{Text="运行时锁定玩家属性，不修改存档。无敌会清零全部伤害倍率并把生命钉在上限；无消耗饱食度/饥渴会把食物与水分保持满值；无消耗氧气把氧气钉在上限，不窒息保持氧气不低于 1；工具无限电量会轮询全部存活电池与工具并顶满。",Width=650,Height=52,ForeColor=Color.FromArgb(154,183,196)});
+        FlowLayoutPanel attrRow1=new FlowLayoutPanel{Width=650,Height=36,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0,2,0,0)};
+        FlowLayoutPanel attrRow2=new FlowLayoutPanel{Width=650,Height=36,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0,0,0,0)};
+        AttributeCheck(godMode,"无敌","Zeroes every DamageMultiplier and pins Health to MaxHealth.");
+        AttributeCheck(noFoodDrain,"无消耗饱食度","StarvationRateScalar = 0");
+        AttributeCheck(noWaterDrain,"无消耗饥渴","DehydrationRateScalar = 0");
+        AttributeCheck(noOxygenDrain,"无消耗氧气","Pins Oxygen current to MaxOxygen");
+        AttributeCheck(noSuffocation,"不窒息","SuffocationRateScalar = 0");
+        AttributeCheck(infiniteBattery,"工具无限电量","Tops EnergyLevel of live batteries / tools");
+        attrRow1.Controls.Add(godMode);attrRow1.Controls.Add(noFoodDrain);attrRow1.Controls.Add(noWaterDrain);
+        attrRow2.Controls.Add(noOxygenDrain);attrRow2.Controls.Add(noSuffocation);attrRow2.Controls.Add(infiniteBattery);
+        body.Controls.Add(attrRow1);body.Controls.Add(attrRow2);
+        attributeStatus.Width=650;attributeStatus.Height=48;attributeStatus.ForeColor=Color.FromArgb(146,196,211);
+        attributeStatus.Text="玩家属性：等待游戏连接…";
+        body.Controls.Add(attributeStatus);
+        body.Controls.Add(new Label{Text="说明：开关立即写入当前进程，关闭开关时会恢复对应速率标量 1.0 与伤害倍率 1.0。生命 / 氧气 / 食物 / 水分每 100ms 刷新。",Width=650,Height=38,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
         page.Controls.Add(body);
+    }
+    void AttributeCheck(CheckBox box,string text,string tip) {
+        box.Text=text;box.AutoSize=true;box.Margin=new Padding(0,8,26,3);box.ForeColor=ForeColor;box.AccessibleDescription=tip;
+        box.CheckedChanged+=delegate{if(!loading)ApplyAttributes();};
+    }
+    void ApplyAttributes() {
+        current.GodMode=godMode.Checked;current.NoFoodDrain=noFoodDrain.Checked;
+        current.NoWaterDrain=noWaterDrain.Checked;current.NoOxygenDrain=noOxygenDrain.Checked;
+        current.NoSuffocation=noSuffocation.Checked;current.InfiniteBattery=infiniteBattery.Checked;
+        Save();
+        attributeStatus.Text="已保存属性开关，等待游戏线程写入…";
     }
     void ApplyBackpackCapacity(int value){
         current.BackpackCapacity=value;
@@ -227,6 +257,9 @@ internal sealed class Menu:Form {
         foreach(string c in Catalog.Groups)checks[c].Checked=current.CategoryEnabled(c);
         backpackCapacity.Value=current.BackpackCapacity>0?Math.Max(5,Math.Min(500,current.BackpackCapacity)):23;
         backpackAuto.Checked=current.BackpackAutoApply;
+        godMode.Checked=current.GodMode;noFoodDrain.Checked=current.NoFoodDrain;
+        noWaterDrain.Checked=current.NoWaterDrain;noOxygenDrain.Checked=current.NoOxygenDrain;
+        noSuffocation.Checked=current.NoSuffocation;infiniteBattery.Checked=current.InfiniteBattery;
         preview.Shape=current.Shape;preview.MarkerSize=current.MarkerSize;preview.Invalidate();
         rules.Rows.Clear();foreach(Rule r in current.Rules)rules.Rows.Add(r.Enabled,r.Keyword,r.Label,r.Shape,r.Color,r.Distance,r.Icon);
         loading=false;
@@ -387,6 +420,11 @@ internal sealed class Menu:Form {
         string containerCapacity=f.BackpackContainerCapacity>0?f.BackpackContainerCapacity+" 格":"--";
         string targetCapacity=current.BackpackCapacity>0?current.BackpackCapacity+" 格":"未设置";
         backpackStatus.Text="当前容量 "+currentCapacity+" · 容器 "+containerCapacity+" · 目标 "+targetCapacity+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);
+        string health=f.PlayerMaxHealth>0?f.PlayerHealth.ToString("0")+" / "+f.PlayerMaxHealth.ToString("0"):"--";
+        string oxygen=f.PlayerMaxOxygen>0?f.PlayerOxygen.ToString("0")+" / "+f.PlayerMaxOxygen.ToString("0"):"--";
+        attributeStatus.Text="生命 "+health+" · 氧气 "+oxygen+" · 食物 "+f.PlayerFood.ToString("0")+" · 水分 "+f.PlayerWater.ToString("0")
+            +(string.IsNullOrEmpty(f.AttributeStatus)?"":" · "+f.AttributeStatus)
+            +(string.IsNullOrEmpty(f.BatteryStatus)?"":" · "+f.BatteryStatus);
     }
     internal void ShowMenu(){Show();WindowState=FormWindowState.Normal;Activate();BringToFront();Native.Foreground(Handle);UpdateStatus();RefreshResources(true);}
     internal void ShowMap(){ShowMenu();ShowPage(1);map.Invalidate();}

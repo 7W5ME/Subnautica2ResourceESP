@@ -27,6 +27,7 @@ public class Settings {
     public bool Ores=true;
     public int BackpackCapacity=0;
     public bool BackpackAutoApply=false;
+    public bool GodMode=false,NoFoodDrain=false,NoWaterDrain=false,NoOxygenDrain=false,NoSuffocation=false,InfiniteBattery=false;
     public List<string> HiddenForms=new List<string>();
     public List<string> KnownResourceClasses=new List<string>();
     public List<string> HiddenClasses=new List<string>();
@@ -131,6 +132,10 @@ internal class Frame {
     public Resource[] Resources=new Resource[0]; public int Actors,Levels,ScanMs,FilteredGathered,FilteredHidden,FilteredOpened,FilteredEmpty,FilteredUnlocked,UnlockedBlueprints;
     public int BackpackCapacity,BackpackContainerCapacity,BackpackTarget;
     public string BackpackStatus="";
+    public float PlayerHealth,PlayerMaxHealth,PlayerOxygen,PlayerMaxOxygen,PlayerFood,PlayerWater;
+    public bool GodMode,NoFoodDrain,NoWaterDrain,NoOxygenDrain,NoSuffocation,InfiniteBattery;
+    public int EnergyObjects;
+    public string AttributeStatus="",BatteryStatus="";
     public string Status="等待游戏"; public int Pid; public IntPtr Window;
 }
 internal static class TechFilter {
