@@ -1,0 +1,2 @@
+# Keep map data byte-stable across Windows checkouts so the published SHA-256 remains valid.
+data/*.json text eol=lf
