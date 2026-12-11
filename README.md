@@ -1,6 +1,6 @@
 # Subnautica 2 ESP
 
-Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的世界 Actor 与资源目录，在游戏画面上绘制矿物、植物、科技碎片、生物材料与补给箱标记，并提供三级物资筛选、样式规则和即时状态统计。世界地图叠加 108 个兴趣点与 12 个生物群系。
+Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的世界 Actor 与资源目录，在游戏画面上绘制矿物、植物、科技碎片、生物材料与补给箱标记，并提供三级物资筛选、样式规则、世界地图与自定义背包容量。世界地图叠加 108 个兴趣点与 12 个生物群系。
 
 本项目为外部程序，不修改游戏文件，不注入 DLL。支持游戏版本 `0.2.0.2-142521`，并保留 `0.2.0.1-141370` 的布局。
 
@@ -10,10 +10,15 @@ Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的
 
 ![导入 sn2map 配置后的地图](docs/screenshot-map-filtered.png)
 
+![内存功能页](docs/screenshot-memory.png)
+
+![60 格背包](docs/screenshot-inventory-60.png)
+
 ## 功能
 - 三级筛选：分类总开关 → 类型（小矿 / 散落物、中矿 / 资源节点、大矿脉 / 矿床）→ 独立物品。上级关闭时下级全部隐藏，重新打开后保留勾选。
 - 世界地图（`F8`）：读取世界种子表，绘制 7312 个金属 / 矿物 / 植物 / 科技 / 生物材料点位；叠加 108 个兴趣点（沉船、废弃基地、黑匣子、外星结构、救生舱、改造舱、绽放节点、天使梳、利维坦）与 12 个生物群系多边形；实时显示玩家坐标、朝向与轨迹，支持拖动、缩放和图层开关。
 - 地图配置：可导入 sn2map / MapGenie 风格用户配置的 `categoryVisible`，映射到 6 个官方向导分类；点击地图底部 POI 图例可随时单独开关任一分类。
+- 内存功能（菜单第 5 页）：自定义背包容量。读取并写入玩家 `UWEInventoryComponent.MaxItems`，把原版 23 格扩展到 5–500 格；支持自动应用、恢复原版 23、读取当前容量与 50 / 100 / 200 快捷预设。写入即时生效，重新读档或重启游戏后自动重写。
 - 补给箱处理：空箱直接过滤。
 - 蓝图过滤：已解锁的科技目标不再显示；未解锁碎片保留。
 - 显示样式：点 / 菱形 / 图标三种形状；金属、矿物、植物、科技、生物材料五套内置分类图标；自定义颜色、距离、大小、透明度。
@@ -73,17 +78,21 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 .\ResourceESP.exe --diagnose    # 连接当前游戏，输出 evidence\diagnostic.json 与三套形状截图
 .\ResourceESP.exe --pid <PID>   # 指定游戏进程
 .\ResourceESP.exe --import-config <sn2map-user-config.json>  # 解析分类显隐，输出 evidence\sn2map-import-cli.json
+.\ResourceESP.exe --inventory-capacity                    # 读取当前玩家背包容量
+.\ResourceESP.exe --set-inventory-capacity 100            # 写入目标容量（5–500），输出 evidence\inventory-capacity.json
+.\ResourceESP.exe --inventory-probe                       # 枚举 UWEInventoryComponent 属性，输出 evidence\inventory-probe.json
 ```
 
 ## 工作方式
 
-程序通过 `OpenProcess` + `ReadProcessMemory` 读取游戏内存：
+程序通过 `OpenProcess` + `ReadProcessMemory` 读取游戏内存，背包容量功能额外使用 `WriteProcessMemory`：
 
 1. 枚举 `Subnautica2-Win64-Shipping.exe`，校验进程路径。
 2. 通过内置布局匹配 `FName` 名称池与 `GUObjectArray`。校验 `FName` 首项为 `None`，再按对象表数量选择布局。
 3. 遍历 `UWorld` / `ULevel` 的 Actor 数组，读取类名、根组件坐标与状态字段。
 4. 从 `UWESeededResourceSpatialData.ResourceData` 与 `Manifest_UFSFiles_Win64.txt` 合并世界物资目录，并把种子坐标解算为世界地图点位。
-5. 用 GDI+ 绘制到 32 位 DIB，再通过 `UpdateLayeredWindow` 输出透明叠加层；菜单为无边框 WinForms 窗口，世界地图为自绘双缓冲控件。
+5. 背包容量：从玩家 Pawn 的 `InventoryComponent` 找到 `UWEInventoryComponent`（玩家背包 `InventoryId=8`），读写 `MaxItems`（`+0x134`）。
+6. 用 GDI+ 绘制到 32 位 DIB，再通过 `UpdateLayeredWindow` 输出透明叠加层；菜单为无边框 WinForms 窗口，世界地图为自绘双缓冲控件。
 
 ### 读取布局
 
@@ -99,7 +108,7 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 | 对象 | 字段 | 偏移 |
 | --- | --- | --- |
 | `BP_WorldSupplyLocker_C` | `StartupItems` / `Inventory` / `SaveComponent` / `bStartupItemsHaveBeenAdded` | 728 / 752 / 760 / 768 |
-| `UWEInventoryComponent` | `InventoryId` / `MaxItems` | 296 / 308 |
+| `UWEInventoryComponent` | `InventoryId` / `MaxItems` | 296（`0x128`）/ 308（`0x134`） |
 | `UWEInventoryStorage` | `StorageContainers`（噪声）/ 物品真值表 | 752 / `0x410` |
 | 物品表元素（0x40） | `InventoryId` / `ItemType` / 数量 / flags | `+0x0C` / `+0x20` / `+0x28` / `+0x2C` |
 | `BP_*` 科技实体 | `UWEAssetData` 组件 | 760（按类名解析） |
@@ -126,6 +135,17 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 
 项目代码为 MIT；`data\pois.json` 与 `data\regions.json` 中的数据沿用上述上游许可，再分发时请保留 `source` 字段与本节说明。`sn2map` 用户配置只提供分类显隐偏好，不含地图坐标，也不改变数据许可。
 
+## 内存功能（背包容量）
+
+菜单第 5 页“⚙ 内存功能”用于调整玩家背包格数。原版背包 23 格，本功能读取玩家 Pawn 上的 `UWEInventoryComponent`（`InventoryId=8`），直接改写 `MaxItems`（`+0x134`，`int32`），范围 5–500，默认预设 50 / 100 / 200。
+
+- 打开菜单 → 第 5 页 → 输入目标容量 → “应用容量”。写入即时生效，关开一次背包即可看到新格数。
+- 勾选“进入存档后自动应用”后，ESP 每 2 秒检查一次当前容量；读档、重开游戏或游戏把容量重置回 23 时自动重写为目标值。
+- “恢复原版 23”把容量写回 23；“读取当前”刷新状态行；“读取当前”旁边的状态行显示当前容量、目标容量与背包定位结果。
+- `settings.json` 持久化 `BackpackCapacity` 与 `BackpackAutoApply`；命令行 `--set-inventory-capacity <n>` 可在不打开菜单时写入。
+
+实测：写入 60 后游戏内背包从原版布局变为 7 列 × 9 行共 60 格，读回 60；写回 23 后读回 23。容量只存在于当前进程内存，不写入存档文件；自动应用负责在每次读档后恢复。超过 200 格时背包 UI 可能超出屏幕，建议按实际分辨率选择 50–100 格。相关证据：`evidence\inventory-capacity.json`、`evidence\inventory-probe.json`、`evidence\menu-memory.png`、`evidence\game-inventory-60.png`。
+
 ## 文件说明
 
 | 路径 | 说明 |
@@ -144,6 +164,8 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 | `data\regions.json` | 12 个生物群系多边形（名称 / 颜色 / 扁平坐标数组） |
 | `data\sn2map-user-config.example.json` | sn2map 用户配置示例（仅分类显隐，无坐标） |
 | `data\README.md` | 数据来源、字段格式与许可说明 |
+| `docs\screenshot-memory.png` | 内存功能页截图 |
+| `docs\screenshot-inventory-60.png` | 60 格背包游戏内截图 |
 
 运行时生成（不纳入版本控制）：`settings.json`、`status.json`、`ResourceESP.log`、`evidence\`、`icons\`、`error.txt`、`*.request`。
 
@@ -170,6 +192,7 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 - v1.8：物资筛选改为世界目录，不再只列当前加载区域；接入 seeded 数据与 manifest。
 - v2.0：新增世界地图（`F8`），解析 7312 个世界种子资源坐标，实时显示玩家坐标 / 朝向 / 轨迹；游戏内 HUD 增加坐标行；`status.json` 增加 `map_points`，`--diagnose` 增加地图边界与分类统计。
 - v2.1：地图新增 108 个兴趣点与 12 个生物群系图层；POI 图例改为地图下方独立横条并支持点击开关分类；新增 sn2map 用户配置导入（`categoryVisible` → 6 类 POI）、`--import-config` 与 `import-config.request`；`status.json` 增加 `pois` / `regions`，`--diagnose` 增加 `poi_count` / `region_count` / `poi_categories` / `poi_first`。
+- v2.2：新增菜单第 5 页“内存功能”，自定义玩家背包容量。定位玩家 Pawn 的 `UWEInventoryComponent`（`InventoryId=8`），读写 `MaxItems`（`+0x134`），范围 5–500；新增自动应用、恢复原版 23、读取当前与 50 / 100 / 200 快捷预设；`OpenProcess` 权限增加 `PROCESS_VM_WRITE`，新增 `WriteProcessMemory`；`status.json` 增加 `backpack_capacity` / `backpack_target` / `backpack_status`，`--diagnose` 同步输出；新增 `--inventory-capacity`、`--set-inventory-capacity`、`--inventory-probe`。实测 23 → 60 格即时生效并读回一致。
 
 更完整的界面说明、筛选逻辑与实测记录见 [`docs/USAGE.zh-CN.md`](docs/USAGE.zh-CN.md)。
 
@@ -182,9 +205,9 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 
 ## English overview
 
-External resource ESP overlay for **Subnautica 2** (single-player, UE 5.7). It reads the running `Subnautica2-Win64-Shipping.exe` process, enumerates world actors and the seeded/manifest resource catalog, then draws resource markers in a transparent overlay. Features include a 198-class world catalog, three-level category/type/item filters, opened-crate and empty-locker filtering, unlocked-blueprint filtering, custom style rules, and a dark borderless menu with a world map (`F8`) showing 7312 seeded resource points, 108 POIs, 12 biome polygons, live player coordinates, and optional import of sn2map category-visibility configs.
+External resource ESP overlay for **Subnautica 2** (single-player, UE 5.7). It reads the running `Subnautica2-Win64-Shipping.exe` process, enumerates world actors and the seeded/manifest resource catalog, then draws resource markers in a transparent overlay. Features include a 198-class world catalog, three-level category/type/item filters, opened-crate and empty-locker filtering, unlocked-blueprint filtering, custom style rules, a dark borderless menu with a world map (`F8`) showing 7312 seeded resource points, 108 POIs, 12 biome polygons, live player coordinates, optional import of sn2map category-visibility configs, and a memory page that resizes the player backpack from the vanilla 23 slots to 5–500 slots by writing `UWEInventoryComponent.MaxItems`.
 
-Requirements: Windows 10/11 x64, .NET Framework 4.x, administrator rights, game build `0.2.0.2-142521` (legacy `0.2.0.1-141370` layout also included). Build with `powershell -ExecutionPolicy Bypass -File .\build.ps1`, then run `启动物资ESP.cmd` or `launch.ps1`. Hotkeys: `Insert`/`F6`/`F9`/`Home` menu, `F8` world map, `F10` toggle markers, `F7` rescan.
+Requirements: Windows 10/11 x64, .NET Framework 4.x, administrator rights, game build `0.2.0.2-142521` (legacy `0.2.0.1-141370` layout also included). Build with `powershell -ExecutionPolicy Bypass -File .\build.ps1`, then run `启动物资ESP.cmd` or `launch.ps1`. Hotkeys: `Insert`/`F6`/`F9`/`Home` menu, `F8` world map, `F10` toggle markers, `F7` rescan. Backpack capacity CLI: `--inventory-capacity`, `--set-inventory-capacity <n>`.
 
 ## License
 

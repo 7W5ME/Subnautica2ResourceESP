@@ -16,6 +16,7 @@ internal static class Native {
     }
     [DllImport("kernel32.dll", SetLastError=true)] internal static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, UIntPtr size, out UIntPtr read);
+    [DllImport("kernel32.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool WriteProcessMemory(IntPtr process, IntPtr address, byte[] buffer, UIntPtr size, out UIntPtr written);
     [DllImport("kernel32.dll")] internal static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentProcessId();
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();

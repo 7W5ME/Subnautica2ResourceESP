@@ -41,6 +41,9 @@ internal sealed class Menu:Form {
     readonly TreeView resources=new TreeView();
     readonly Dictionary<string,string> knownClasses=new Dictionary<string,string>();
     readonly Label selectionInfo=new Label();
+    readonly NumericUpDown backpackCapacity=new NumericUpDown();
+    readonly CheckBox backpackAuto=new CheckBox();
+    readonly Label backpackStatus=new Label();
     readonly Dictionary<string,CheckBox> checks=new Dictionary<string,CheckBox>();
     readonly Dictionary<string,NumericUpDown> numbers=new Dictionary<string,NumericUpDown>();
     readonly System.Windows.Forms.Timer statusTimer=new System.Windows.Forms.Timer();
@@ -59,9 +62,9 @@ internal sealed class Menu:Form {
         status.Dock=DockStyle.Bottom;status.Height=19;status.ForeColor=Color.FromArgb(102,191,255);status.Text="正在连接当前存档…";header.Controls.Add(status);
         header.Controls.SetChildIndex(status,0);header.Controls.SetChildIndex(title,2);
         host.Dock=DockStyle.Fill;host.BackColor=Color.FromArgb(22,24,29);host.Padding=new Padding(0);
-        Panel display=Page(),mapPage=Page(),list=Page(),custom=Page();
-        foreach(Panel page in new[]{display,mapPage,list,custom})host.Controls.Add(page);
-        BuildDisplay(display);BuildMap(mapPage);BuildResources(list);BuildRules(custom);
+        Panel display=Page(),mapPage=Page(),list=Page(),custom=Page(),memory=Page();
+        foreach(Panel page in new[]{display,mapPage,list,custom,memory})host.Controls.Add(page);
+        BuildDisplay(display);BuildMap(mapPage);BuildResources(list);BuildRules(custom);BuildMemory(memory);
         FlowLayoutPanel footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54,Padding=new Padding(24,9,24,8),FlowDirection=FlowDirection.LeftToRight,BackColor=Color.FromArgb(25,27,32)};
         Button hide=Button("收起菜单",delegate{Hide();FocusGame();});hide.Width=120;footer.Controls.Add(hide);
         Button refresh=Button("重新扫描",delegate{if(RescanRequested!=null)RescanRequested();RefreshResources(true);});refresh.Width=110;footer.Controls.Add(refresh);
@@ -82,7 +85,7 @@ internal sealed class Menu:Form {
         Panel spacer=new Panel{Dock=DockStyle.Top,Height=23};
         Panel bottom=new Panel{Dock=DockStyle.Bottom,Height=100,Padding=new Padding(8,11,8,0)};
         Label tip=new Label{Text="Insert / F6 / F9\n打开菜单\nF8  世界地图\nF10  开关物资显示",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(102,112,125),Font=new Font(Font.FontFamily,8),AutoSize=false};bottom.Controls.Add(tip);
-        string[] labels={"◈  显示设置","◉  世界地图","▦  物资筛选","✦  自定义规则"};
+        string[] labels={"◈  显示设置","◉  世界地图","▦  物资筛选","✦  自定义规则","⚙  内存功能"};
         for(int i=0;i<labels.Length;i++){
             int index=i;Button b=new Button{Text=labels[i],Tag=index,Height=43,Dock=DockStyle.Top,FlatStyle=FlatStyle.Flat,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(13,0,0,0),Font=new Font(Font.FontFamily,9.5f),BackColor=Color.Transparent,ForeColor=Color.FromArgb(184,193,204),Cursor=Cursors.Hand,TabStop=false};
             b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=Color.FromArgb(31,48,64);b.Click+=delegate{ShowPage(index);};navButtons.Add(b);
@@ -121,7 +124,7 @@ internal sealed class Menu:Form {
             b.ForeColor=selected?Color.White:Color.FromArgb(184,193,204);
             b.Font=new Font(Font.FontFamily,9.5f,selected?FontStyle.Bold:FontStyle.Regular);
         }
-        string[] names={"RESOURCE ESP  /  显示设置","RESOURCE ESP  /  世界地图","RESOURCE ESP  /  物资筛选","RESOURCE ESP  /  自定义规则"};
+        string[] names={"RESOURCE ESP  /  显示设置","RESOURCE ESP  /  世界地图","RESOURCE ESP  /  物资筛选","RESOURCE ESP  /  自定义规则","RESOURCE ESP  /  内存功能"};
         sectionTitle.Text=pageIndex>=0&&pageIndex<names.Length?names[pageIndex]:"RESOURCE ESP";
     }
     internal void FocusGame(){Frame f=engine.Latest;if(f.Window!=IntPtr.Zero)Native.Foreground(f.Window,false);}
@@ -187,11 +190,43 @@ internal sealed class Menu:Form {
         Files.WriteJson("evidence/sn2map-import.json",new{file=Path.GetFileName(path),applied=applied,hidden=map.HiddenPoiCategories});
         return applied;
     }
+    void BuildMemory(Panel page){
+        FlowLayoutPanel body=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};
+        body.Controls.Add(new Label{Text="内存功能",Font=new Font(Font.FontFamily,13,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,4,0,7),ForeColor=Color.White});
+        body.Controls.Add(new Label{Text="运行时写入游戏内存，不修改存档。背包容量对应 UWEInventoryComponent.MaxItems；应用后关闭并重新打开背包即可看到新增格子。",Width=650,Height=38,ForeColor=Color.FromArgb(154,183,196)});
+        FlowLayoutPanel row=Row("背包容量（格）");
+        backpackCapacity.Minimum=5;backpackCapacity.Maximum=500;backpackCapacity.Increment=5;backpackCapacity.Width=110;backpackCapacity.Height=29;
+        backpackCapacity.BackColor=Color.FromArgb(25,43,55);backpackCapacity.ForeColor=ForeColor;backpackCapacity.Value=23;
+        row.Controls.Add(backpackCapacity);body.Controls.Add(row);
+        backpackAuto.Text="进入存档后自动应用";backpackAuto.AutoSize=true;backpackAuto.Margin=new Padding(0,9,0,8);backpackAuto.ForeColor=ForeColor;
+        body.Controls.Add(backpackAuto);
+        FlowLayoutPanel actions=new FlowLayoutPanel{Width=650,Height=42,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0,2,0,4)};
+        Button apply=Button("应用容量",delegate{ApplyBackpackCapacity((int)backpackCapacity.Value);});apply.Width=106;actions.Controls.Add(apply);
+        Button restore=Button("恢复原版 23",delegate{backpackCapacity.Value=23;ApplyBackpackCapacity(23);});restore.Width=116;actions.Controls.Add(restore);
+        Button read=Button("读取当前",delegate{Frame f=engine.Latest;backpackStatus.Text="当前容量 "+(f.BackpackCapacity>0?f.BackpackCapacity.ToString()+" 格":"读取中")+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);});read.Width=96;actions.Controls.Add(read);
+        foreach(int preset in new[]{50,100,200}) {
+            int value=preset;Button quick=Button(value.ToString()+" 格",delegate{backpackCapacity.Value=value;ApplyBackpackCapacity(value);});quick.Width=76;actions.Controls.Add(quick);
+        }
+        body.Controls.Add(actions);
+        backpackStatus.Width=650;backpackStatus.Height=48;backpackStatus.ForeColor=Color.FromArgb(146,196,211);backpackStatus.Text="当前容量：读取中…";
+        body.Controls.Add(backpackStatus);
+        body.Controls.Add(new Label{Text="说明：原版背包为 23 格，建议设置在 40–100 格；设置过大时背包窗口可能超出屏幕。修改只对当前运行生效，勾选自动应用后每次进入存档会重新写入。",Width=650,Height=52,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
+        page.Controls.Add(body);
+    }
+    void ApplyBackpackCapacity(int value){
+        current.BackpackCapacity=value;
+        current.BackpackAutoApply=backpackAuto.Checked;
+        Save();
+        engine.RequestBackpackCapacity(value);
+        backpackStatus.Text="已请求写入 "+value+" 格，等待游戏线程…";
+    }
     void LoadSettings(){
         loading=true;enabled.Checked=current.Enabled;shape.SelectedItem=current.Shape;
         numbers["distance"].Value=current.MaxDistance;numbers["size"].Value=current.MarkerSize;numbers["font"].Value=current.FontSize;numbers["opacity"].Value=current.Opacity;numbers["max"].Value=current.MaxMarkers;numbers["refresh"].Value=current.RefreshMs;
         checks["labels"].Checked=current.Labels;checks["distances"].Checked=current.Distances;checks["overlap"].Checked=current.AvoidOverlap;checks["status"].Checked=current.ShowStatus;
         foreach(string c in Catalog.Groups)checks[c].Checked=current.CategoryEnabled(c);
+        backpackCapacity.Value=current.BackpackCapacity>0?Math.Max(5,Math.Min(500,current.BackpackCapacity)):23;
+        backpackAuto.Checked=current.BackpackAutoApply;
         preview.Shape=current.Shape;preview.MarkerSize=current.MarkerSize;preview.Invalidate();
         rules.Rows.Clear();foreach(Rule r in current.Rules)rules.Rows.Add(r.Enabled,r.Keyword,r.Label,r.Shape,r.Color,r.Distance,r.Icon);
         loading=false;
@@ -345,9 +380,16 @@ internal sealed class Menu:Form {
             catch(Exception e){MessageBox.Show(this,e.Message,"图标导入",MessageBoxButtons.OK,MessageBoxIcon.Information);}
         }
     }
-    void UpdateStatus(){Frame f=engine.Latest;status.Text=f.Status+(f.Camera==null?"":"  ·  "+f.Resources.Length+" 个资源点  ·  "+f.ScanMs+"ms / 扫描"+(engine.SeededMap.Length>0?"  ·  地图 "+engine.SeededMap.Length+" 点":"")+(f.FilteredUnlocked>0?"  ·  已隐藏 "+f.FilteredUnlocked+" 个已解锁科技":""));}
+    void UpdateStatus(){
+        Frame f=engine.Latest;
+        status.Text=f.Status+(f.Camera==null?"":"  ·  "+f.Resources.Length+" 个资源点  ·  "+f.ScanMs+"ms / 扫描"+(engine.SeededMap.Length>0?"  ·  地图 "+engine.SeededMap.Length+" 点":"")+(f.FilteredUnlocked>0?"  ·  已隐藏 "+f.FilteredUnlocked+" 个已解锁科技":""));
+        string currentCapacity=f.BackpackCapacity>0?f.BackpackCapacity+" 格":"--";
+        string targetCapacity=current.BackpackCapacity>0?current.BackpackCapacity+" 格":"未设置";
+        backpackStatus.Text="当前容量 "+currentCapacity+" · 目标 "+targetCapacity+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);
+    }
     internal void ShowMenu(){Show();WindowState=FormWindowState.Normal;Activate();BringToFront();Native.Foreground(Handle);UpdateStatus();RefreshResources(true);}
     internal void ShowMap(){ShowMenu();ShowPage(1);map.Invalidate();}
+    internal void ShowMemory(){ShowMenu();ShowPage(4);}
     protected override void Dispose(bool disposing){if(disposing)statusTimer.Dispose();base.Dispose(disposing);}
 }
 }

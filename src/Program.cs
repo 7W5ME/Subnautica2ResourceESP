@@ -57,7 +57,7 @@ internal sealed class App:ApplicationContext {
         uint[] keys={0x2d,0x75,0x76,0x78,0x24,0x79,0x77};for(int i=0;i<keys.Length;i++)if(!hotkeys.Register(i+1,keys[i]))Files.Log("registered hotkey unavailable="+(i+1));
         hotkeys.Start(delegate{uint foregroundPid;Native.GetWindowThreadProcessId(Native.GetForegroundWindow(),out foregroundPid);return foregroundPid==(uint)engine.Latest.Pid||foregroundPid==Native.GetCurrentProcessId();});
         timer=new System.Windows.Forms.Timer{Interval=33};timer.Tick+=Tick;timer.Start();engine.Start();
-        menu.ShowMenu();Files.Log("UI started v2.1; CL142521 layout profiles; world resource catalog; world map with seeded resource points, POIs, biome polygons and player coordinates; sn2map config import; opened-crate filter; empty-locker filter; unlocked-blueprint tech filter; grouped category/type/item filters; Insert/F6/F9/Home=menu F8=map F10=toggle F7=rescan; input-integrity="+Native.Integrity((int)Native.GetCurrentProcessId()).ToString("X"));
+        menu.ShowMenu();Files.Log("UI started v2.2; CL142521 layout profiles; world resource catalog; world map with seeded resource points, POIs, biome polygons and player coordinates; sn2map config import; opened-crate filter; empty-locker filter; unlocked-blueprint tech filter; grouped category/type/item filters; custom backpack capacity (UWEInventoryComponent.MaxItems); Insert/F6/F9/Home=menu F8=map F10=toggle F7=rescan; input-integrity="+Native.Integrity((int)Native.GetCurrentProcessId()).ToString("X"));
         if(verifyKeyboard)StartKeyboardVerification();
     }
     void StartKeyboardVerification(){if(Interlocked.CompareExchange(ref verifying,1,0)!=0)return;Thread qa=new Thread(VerifyKeyboard){IsBackground=true,Name="SN2 keyboard verification"};qa.Start();}
@@ -97,8 +97,9 @@ internal sealed class App:ApplicationContext {
             Rectangle bounds=Native.GameBounds(f.Window);
             if((gameActive||menu.ContainsFocus)&&f.Camera!=null&&(DateTime.UtcNow-f.Time).TotalSeconds<1.5)overlay.Render(bounds,f,settings,menu.Visible?menu.Bounds:Rectangle.Empty);else overlay.Hide();
             timer.Interval=settings.RefreshMs;
-            if(DateTime.UtcNow>=nextEvidence){nextEvidence=DateTime.UtcNow.AddSeconds(2);Files.WriteJson("status.json",new{time=DateTimeOffset.Now.ToString("o"),version="2.1",pid=f.Pid,connected=f.Camera!=null,status=f.Status,resources=f.Resources.Length,actors=f.Actors,levels=f.Levels,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,map_points=engine.SeededMap.Length,pois=engine.MapPois.Length,regions=engine.MapRegions.Length,filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,drawn=overlay.Painter.Visible,eligible=overlay.Painter.Eligible,game_active=gameActive,enabled=settings.Enabled,shape=settings.Shape,distance=settings.MaxDistance,menu_visible=menu.Visible,input_integrity=Native.Integrity((int)Native.GetCurrentProcessId()),game_integrity=Native.Integrity(f.Pid)});}
+            if(DateTime.UtcNow>=nextEvidence){nextEvidence=DateTime.UtcNow.AddSeconds(2);Files.WriteJson("status.json",new{time=DateTimeOffset.Now.ToString("o"),version="2.2",pid=f.Pid,connected=f.Camera!=null,status=f.Status,resources=f.Resources.Length,actors=f.Actors,levels=f.Levels,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,map_points=engine.SeededMap.Length,pois=engine.MapPois.Length,regions=engine.MapRegions.Length,backpack_capacity=f.BackpackCapacity,backpack_target=f.BackpackTarget,backpack_status=f.BackpackStatus,filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,drawn=overlay.Painter.Visible,eligible=overlay.Painter.Eligible,game_active=gameActive,enabled=settings.Enabled,shape=settings.Shape,distance=settings.MaxDistance,menu_visible=menu.Visible,input_integrity=Native.Integrity((int)Native.GetCurrentProcessId()),game_integrity=Native.Integrity(f.Pid)});}
             string open=Files.PathOf("menu.request");if(File.Exists(open)){File.Delete(open);menu.ShowMenu();}
+            string memoryRequest=Files.PathOf("memory.request");if(File.Exists(memoryRequest)){File.Delete(memoryRequest);menu.ShowMemory();}
             string filterTest=Files.PathOf("verify-filters.request");if(File.Exists(filterTest)&&f.Resources.Length>0){File.Delete(filterTest);menu.VerifyFilters();}
             string capture=Files.PathOf("capture.request");if(File.Exists(capture)){File.Delete(capture);Capture(f);}
             string verify=Files.PathOf("verify-keyboard.request");if(File.Exists(verify)){File.Delete(verify);StartKeyboardVerification();}
@@ -130,6 +131,10 @@ internal static class Program {
             int pidIndex=Array.IndexOf(args,"--pid");if(pidIndex>=0&&pidIndex+1<args.Length)Engine.TargetPid=int.Parse(args[pidIndex+1]);
             if(args.Contains("--self-test")){SelfTest();return 0;}
             if(args.Contains("--diagnose")){Diagnose();return 0;}
+            if(args.Contains("--inventory-probe")){InventoryProbe();return 0;}
+            if(args.Contains("--inventory-capacity")){InventoryCapacity();return 0;}
+            int capacityIndex=Array.IndexOf(args,"--set-inventory-capacity");
+            if(capacityIndex>=0&&capacityIndex+1<args.Length){SetInventoryCapacity(int.Parse(args[capacityIndex+1]));return 0;}
             int configIndex=Array.IndexOf(args,"--import-config");
             if(configIndex>=0&&configIndex+1<args.Length){ImportConfig(args[configIndex+1]);return 0;}
             using(Mutex mutex=new Mutex(false,"Local\\DSHG.Subnautica2.ResourceESP.v1")){
@@ -156,13 +161,13 @@ internal static class Program {
             for(int si=0;si<3;si++)for(int ci=0;ci<5;ci++)Painter.DrawMarker(g,new PointF(40+ci*120,22+si*40),shapes[si],si==2?22:14,Catalog.ColorFor(cats[ci]),cats[ci],null);
             image.Save(Files.PathOf("evidence/shapes.png"),ImageFormat.Png);
         }
-        Files.WriteJson("evidence/self-test.json",new{passed=true,checks=new[]{"projection center","right/up axes","behind-camera clipping","yaw rotation","Chinese label mapping","keyword OR matching","settings clamp","three shapes / five icons rendering","packed actor hidden flag","gathered state"}});
+        Files.WriteJson("evidence/self-test.json",new{passed=true,checks=new[]{"projection center","right/up axes","behind-camera clipping","yaw rotation","Chinese label mapping","keyword OR matching","settings clamp","backpack capacity clamp 0..500","three shapes / five icons rendering","packed actor hidden flag","gathered state"}});
     }
     static void Diagnose(){
         Settings s=Files.Load();using(Engine engine=new Engine(delegate{return s;})){
             Frame f=engine.ReadOnce();Rectangle b=Native.GameBounds(f.Window);if(b.IsEmpty)b=new Rectangle(0,0,1920,1080);
             int projected=0;foreach(Resource a in f.Resources){PointF p;double d;if(f.Camera.Project(a.Position,b.Width,b.Height,out p,out d)&&a.Distance<=s.MaxDistance)projected++;}
-        Files.WriteJson("evidence/diagnostic.json",new{pid=f.Pid,status=f.Status,actors=f.Actors,levels=f.Levels,resources=f.Resources.Length,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,map_points=engine.SeededMap.Length,poi_count=engine.MapPois.Length,region_count=engine.MapRegions.Length,poi_categories=engine.MapPois.GroupBy(p=>p.Category).Select(g=>new{category=g.Key,count=g.Count()}).ToArray(),poi_first=engine.MapPois.Take(10).Select(p=>new{name=p.Name,category=p.Category,x=p.X,y=p.Y,z=p.Z}).ToArray(),map_bounds=MapBounds(engine),map_first=engine.SeededMap.Take(8).Select(p=>new{cls=p.ClassName,label=p.Label,category=p.Category,x=p.Position.X,y=p.Position.Y,z=p.Position.Z}).ToArray(),map_categories=engine.SeededMap.GroupBy(p=>p.Category).Select(g=>new{category=g.Key,count=g.Count()}).ToArray(),catalog_classes=engine.CatalogClasses,catalog_entries=engine.CatalogClasses.Select(cls=>new{cls=cls,label=Catalog.Label(cls),category=Catalog.Category(cls),form=Catalog.Form(cls)}).ToArray(),filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,tech=engine.TechTrace,projected_within_range=projected,crates=f.Resources.Where(a=>a.ClassName.IndexOf("SupplyCrate",StringComparison.OrdinalIgnoreCase)>=0||a.ClassName.IndexOf("WorldSupplyLocker",StringComparison.OrdinalIgnoreCase)>=0).Select(a=>new{actor="0x"+a.Actor.ToString("x"),cls=a.ClassName,label=a.Label}).ToArray(),camera=new{position=f.Camera.Position,pitch=f.Camera.Pitch,yaw=f.Camera.Yaw,roll=f.Camera.Roll,fov=f.Camera.Fov},player=f.Player,classes=f.Resources.GroupBy(a=>a.ClassName).Select(g=>new{cls=g.Key,label=g.First().Label,category=g.First().Category,count=g.Count(),nearest=g.Min(a=>a.Distance)}).OrderBy(g=>g.nearest).ToArray()});
+        Files.WriteJson("evidence/diagnostic.json",new{pid=f.Pid,status=f.Status,actors=f.Actors,levels=f.Levels,resources=f.Resources.Length,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,map_points=engine.SeededMap.Length,poi_count=engine.MapPois.Length,region_count=engine.MapRegions.Length,poi_categories=engine.MapPois.GroupBy(p=>p.Category).Select(g=>new{category=g.Key,count=g.Count()}).ToArray(),poi_first=engine.MapPois.Take(10).Select(p=>new{name=p.Name,category=p.Category,x=p.X,y=p.Y,z=p.Z}).ToArray(),map_bounds=MapBounds(engine),map_first=engine.SeededMap.Take(8).Select(p=>new{cls=p.ClassName,label=p.Label,category=p.Category,x=p.Position.X,y=p.Position.Y,z=p.Position.Z}).ToArray(),map_categories=engine.SeededMap.GroupBy(p=>p.Category).Select(g=>new{category=g.Key,count=g.Count()}).ToArray(),catalog_classes=engine.CatalogClasses,catalog_entries=engine.CatalogClasses.Select(cls=>new{cls=cls,label=Catalog.Label(cls),category=Catalog.Category(cls),form=Catalog.Form(cls)}).ToArray(),backpack_capacity=f.BackpackCapacity,backpack_target=f.BackpackTarget,backpack_status=f.BackpackStatus,filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,tech=engine.TechTrace,projected_within_range=projected,crates=f.Resources.Where(a=>a.ClassName.IndexOf("SupplyCrate",StringComparison.OrdinalIgnoreCase)>=0||a.ClassName.IndexOf("WorldSupplyLocker",StringComparison.OrdinalIgnoreCase)>=0).Select(a=>new{actor="0x"+a.Actor.ToString("x"),cls=a.ClassName,label=a.Label}).ToArray(),camera=new{position=f.Camera.Position,pitch=f.Camera.Pitch,yaw=f.Camera.Yaw,roll=f.Camera.Roll,fov=f.Camera.Fov},player=f.Player,classes=f.Resources.GroupBy(a=>a.ClassName).Select(g=>new{cls=g.Key,label=g.First().Label,category=g.First().Category,count=g.Count(),nearest=g.Min(a=>a.Distance)}).OrderBy(g=>g.nearest).ToArray()});
             foreach(string shape in new[]{"点","菱形","图标"})using(Bitmap im=new Bitmap(b.Width,b.Height,PixelFormat.Format32bppPArgb))using(Graphics g=Graphics.FromImage(im))using(Painter painter=new Painter()){g.Clear(Color.Transparent);Settings copy=s.Clone();copy.Shape=shape;painter.Draw(g,b.Width,b.Height,f,copy,true);im.Save(Files.PathOf("evidence/diagnostic-"+(shape=="点"?"dot":shape=="菱形"?"diamond":"icon")+".png"),ImageFormat.Png);}
         }
     }
@@ -172,6 +177,28 @@ internal static class Program {
         using(WorldMap map=new WorldMap(engine,delegate{return s;})) {
             int applied=map.ApplySn2MapConfig(path);
             Files.WriteJson("evidence/sn2map-import-cli.json",new{file=Path.GetFileName(path),applied=applied,hidden=map.HiddenPoiCategories});
+        }
+    }
+    static void InventoryProbe(){
+        Settings s=Files.Load();
+        using(Engine engine=new Engine(delegate{return s;})) {
+            InventoryInfo[] list=engine.InspectInventories();
+            Files.WriteJson("evidence/inventory-probe.json",new{pawn="0x"+engine.PlayerPawnPtr.ToString("X"),count=list.Length,class_properties=engine.InventoryClassProperties(),inventories=list});
+        }
+    }
+    static void InventoryCapacity(){
+        Settings s=Files.Load();
+        using(Engine engine=new Engine(delegate{return s;})) {
+            int current=engine.ReadBackpackCapacity();
+            Files.WriteJson("evidence/inventory-capacity.json",new{ok=true,current=current});
+        }
+    }
+    static void SetInventoryCapacity(int capacity){
+        Settings s=Files.Load();
+        using(Engine engine=new Engine(delegate{return s;})) {
+            int before,after;
+            bool ok=engine.SetBackpackCapacity(capacity,out before,out after);
+            Files.WriteJson("evidence/inventory-capacity.json",new{ok=ok,requested=capacity,before=before,after=after});
         }
     }
     static object MapBounds(Engine engine){

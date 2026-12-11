@@ -25,6 +25,8 @@ public class Settings {
     public int MaxDistance=180,MarkerSize=12,FontSize=11,Opacity=95,MaxMarkers=90,RefreshMs=33;
     public bool Metals=true,Minerals=true,Plants=false,Tech=true,Organic=false,Other=false;
     public bool Ores=true;
+    public int BackpackCapacity=0;
+    public bool BackpackAutoApply=false;
     public List<string> HiddenForms=new List<string>();
     public List<string> KnownResourceClasses=new List<string>();
     public List<string> HiddenClasses=new List<string>();
@@ -33,6 +35,7 @@ public class Settings {
         MaxDistance=Math.Max(5,Math.Min(2000,MaxDistance)); MarkerSize=Math.Max(3,Math.Min(64,MarkerSize));
         FontSize=Math.Max(8,Math.Min(24,FontSize)); Opacity=Math.Max(20,Math.Min(100,Opacity));
         MaxMarkers=Math.Max(1,Math.Min(500,MaxMarkers)); RefreshMs=Math.Max(16,Math.Min(100,RefreshMs));
+        BackpackCapacity=Math.Max(0,Math.Min(500,BackpackCapacity));
         if(Shape!="点" && Shape!="菱形" && Shape!="图标") Shape="菱形";
         if(Rules==null) Rules=new List<Rule>(); if(HiddenClasses==null) HiddenClasses=new List<string>();
         if(HiddenForms==null)HiddenForms=new List<string>();if(KnownResourceClasses==null)KnownResourceClasses=new List<string>();
@@ -115,10 +118,19 @@ internal class MapRegion {
 internal class RegionFile {
     public MapRegion[] Regions=new MapRegion[0];
 }
+internal class InventoryInfo {
+    public ulong Ptr,Outer;
+    public string Name,Class,OuterName,OuterClass;
+    public bool HasInventoryId,HasMaxItems;
+    public int InventoryId,MaxItems;
+    public string Fields;
+}
 #pragma warning restore 0649
 internal class Frame {
     public DateTime Time=DateTime.UtcNow; public Camera Camera; public V3 Player;
     public Resource[] Resources=new Resource[0]; public int Actors,Levels,ScanMs,FilteredGathered,FilteredHidden,FilteredOpened,FilteredEmpty,FilteredUnlocked,UnlockedBlueprints;
+    public int BackpackCapacity,BackpackTarget;
+    public string BackpackStatus="";
     public string Status="等待游戏"; public int Pid; public IntPtr Window;
 }
 internal static class TechFilter {
