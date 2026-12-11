@@ -2,19 +2,25 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Drawing.Text;
 using System.Windows.Forms;
 
 namespace SN2ESP {
 internal sealed class WorldMap:Control {
     static readonly double[] Steps={5,10,20,50,100,200,500,1000,2000,5000,10000,20000,50000};
+    static readonly string[] PoiCategories={"lifepod","wreck","base","poi","alien","blackbox","bio","bloom","angel","leviathan"};
+    static readonly string[] PoiNames={"救生舱","沉船","基地","兴趣点","外星","黑匣子","改造舱","绽放点","天使梳","利维坦"};
+    const float LegendHeight=56f;
     readonly Engine engine;
     readonly Func<Settings> getSettings;
     readonly Timer timer=new Timer();
     readonly List<V3> trail=new List<V3>();
+    readonly HashSet<string> hiddenPoiCategories=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string,RectangleF> poiLegendHits=new Dictionary<string,RectangleF>(StringComparer.OrdinalIgnoreCase);
     readonly Font titleFont,bodyFont,smallFont;
     float zoom=1f,panX,panY;
-    bool followPlayer=true,showSeeded=true,showLoaded=true;
+    bool followPlayer=true,showSeeded=true,showLoaded=true,showPois=true,showRegions=true;
     RectangleF world=new RectangleF(-50000,-50000,100000,100000);
     int worldCount=-1;
     bool dragging;
@@ -37,6 +43,59 @@ internal sealed class WorldMap:Control {
 
     internal bool ShowSeeded { get { return showSeeded; } set { showSeeded=value;Invalidate(); } }
     internal bool ShowLoaded { get { return showLoaded; } set { showLoaded=value;Invalidate(); } }
+    internal bool ShowPois { get { return showPois; } set { showPois=value;Invalidate(); } }
+    internal bool ShowRegions { get { return showRegions; } set { showRegions=value;Invalidate(); } }
+    internal string[] HiddenPoiCategories {
+        get {
+            List<string> list=new List<string>();
+            foreach(string category in PoiCategories)if(hiddenPoiCategories.Contains(category))list.Add(category);
+            return list.ToArray();
+        }
+    }
+
+    static string PoiGroupKey(string group) {
+        switch(group) {
+            case "Locations::Abandoned Base":return "base";
+            case "Locations::Alien Structure":return "alien";
+            case "Locations::Lifepod":return "lifepod";
+            case "Locations::Point of Interest":return "poi";
+            case "Locations::Wreck":return "wreck";
+            case "Communications::Blackbox":return "blackbox";
+            default:return null;
+        }
+    }
+
+    internal int ApplySn2MapConfig(string path) {
+        Dictionary<string,object> root=Files.Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
+        object raw;
+        if(root==null||!root.TryGetValue("categoryVisible",out raw)||!(raw is Dictionary<string,object>))
+            throw new InvalidDataException("缺少 categoryVisible 节点，不是 sn2map 用户配置");
+        Dictionary<string,object> visible=(Dictionary<string,object>)raw;
+        int applied=0;
+        foreach(KeyValuePair<string,object> pair in visible) {
+            string key=PoiGroupKey(pair.Key);
+            if(key==null)continue;
+            applied++;
+            bool on=pair.Value is bool&&(bool)pair.Value;
+            if(on)hiddenPoiCategories.Remove(key);else hiddenPoiCategories.Add(key);
+        }
+        Files.Log("sn2map config: applied="+applied+" hidden="+string.Join(",",HiddenPoiCategories));
+        Invalidate();
+        return applied;
+    }
+
+    internal bool TogglePoiCategory(string category) {
+        bool visible=hiddenPoiCategories.Contains(category);
+        if(visible)hiddenPoiCategories.Remove(category);else hiddenPoiCategories.Add(category);
+        Invalidate();
+        return !visible;
+    }
+
+    string PoiLegendCategoryAt(Point point) {
+        foreach(KeyValuePair<string,RectangleF> pair in poiLegendHits)
+            if(pair.Value.Contains(point))return pair.Key;
+        return null;
+    }
 
     internal void FitWorld(){zoom=1f;panX=panY=0;followPlayer=false;Invalidate();}
     internal void CenterPlayer(){followPlayer=true;panX=panY=0;if(zoom<4f)zoom=4f;Invalidate();}
@@ -44,7 +103,7 @@ internal sealed class WorldMap:Control {
     internal void ZoomOut(){zoom=ClampZoom(zoom/1.3f);Invalidate();}
     static float ClampZoom(float v){return Math.Max(0.5f,Math.Min(24f,v));}
 
-    RectangleF MapArea(){return new RectangleF(12,12,Math.Max(10,Width-24),Math.Max(10,Height-24));}
+    RectangleF MapArea(){return new RectangleF(12,12,Math.Max(10,Width-24),Math.Max(10,Height-24-LegendHeight));}
 
     void UpdateWorld(bool force){
         MapPoint[] points=engine.SeededMap;if(points==null)points=new MapPoint[0];
@@ -56,6 +115,21 @@ internal sealed class WorldMap:Control {
             foreach(MapPoint point in points) {
                 minX=Math.Min(minX,point.Position.X);maxX=Math.Max(maxX,point.Position.X);
                 minY=Math.Min(minY,point.Position.Y);maxY=Math.Max(maxY,point.Position.Y);
+            }
+        }
+        if(engine.MapPois!=null) {
+            foreach(Poi poi in engine.MapPois) {
+                minX=Math.Min(minX,poi.X);maxX=Math.Max(maxX,poi.X);
+                minY=Math.Min(minY,poi.Y);maxY=Math.Max(maxY,poi.Y);
+            }
+        }
+        if(engine.MapRegions!=null) {
+            foreach(MapRegion region in engine.MapRegions) {
+                if(region.Points==null)continue;
+                for(int i=0;i+1<region.Points.Length;i+=2) {
+                    minX=Math.Min(minX,region.Points[i]);maxX=Math.Max(maxX,region.Points[i]);
+                    minY=Math.Min(minY,region.Points[i+1]);maxY=Math.Max(maxY,region.Points[i+1]);
+                }
             }
         }
         if(frame!=null&&frame.Player.Valid) {
@@ -105,13 +179,16 @@ internal sealed class WorldMap:Control {
         GraphicsState state=g.Save();g.SetClip(area);
         DrawGrid(g,area,scale,cx,cy);
         Settings settings=getSettings();if(settings==null)settings=new Settings();
-        int seeded=0,loaded=0;
+        int seeded=0,loaded=0,pois=0;
+        if(showRegions)DrawRegions(g,area,scale,cx,cy);
         if(showSeeded)seeded=DrawSeeded(g,area,scale,cx,cy,settings);
         if(showLoaded)loaded=DrawLoaded(g,area,scale,cx,cy,settings);
+        if(showPois)pois=DrawPois(g,area,scale,cx,cy);
         DrawTrail(g,area,scale,cx,cy);
         DrawPlayer(g,area,scale,cx,cy);
         g.Restore(state);
-        DrawHud(g,area,scale,cx,cy,settings,seeded,loaded);
+        DrawHud(g,area,scale,cx,cy,settings,seeded,loaded,pois);
+        DrawLegendStrip(g);
         if(hoverText.Length>0)DrawHover(g,area);
     }
 
@@ -194,6 +271,112 @@ internal sealed class WorldMap:Control {
         return drawn;
     }
 
+    static Color PoiColor(string category){
+        switch(category) {
+            case "lifepod":return Color.FromArgb(255,192,87,24);
+            case "wreck":return Color.FromArgb(255,173,173,173);
+            case "base":return Color.FromArgb(255,18,144,175);
+            case "poi":return Color.FromArgb(255,187,75,187);
+            case "alien":return Color.FromArgb(255,53,224,192);
+            case "blackbox":return Color.FromArgb(255,98,199,255);
+            case "bio":return Color.FromArgb(255,120,220,140);
+            case "bloom":return Color.FromArgb(255,227,200,176);
+            case "angel":return Color.FromArgb(255,180,70,220);
+            case "leviathan":return Color.FromArgb(255,220,64,64);
+            default:return Color.FromArgb(255,200,210,220);
+        }
+    }
+    static string PoiLabel(string category){
+        switch(category) {
+            case "lifepod":return "救生舱";
+            case "wreck":return "沉船";
+            case "base":return "废弃基地";
+            case "poi":return "兴趣点";
+            case "alien":return "外星结构";
+            case "blackbox":return "黑匣子";
+            case "bio":return "生物改造舱";
+            case "bloom":return "绽放节点";
+            case "angel":return "天使梳";
+            case "leviathan":return "利维坦";
+            default:return "兴趣点";
+        }
+    }
+
+    void DrawRegions(Graphics g,RectangleF area,float scale,float cx,float cy){
+        MapRegion[] regions=engine.MapRegions;if(regions==null||regions.Length==0)return;
+        foreach(MapRegion region in regions) {
+            double[] points=region.Points;
+            if(points==null||points.Length<6)continue;
+            PointF[] polygon=new PointF[points.Length/2];
+            bool visible=false;
+            for(int i=0;i<polygon.Length;i++) {
+                polygon[i]=Project(new V3(points[i*2],points[i*2+1],0),area,scale,cx,cy);
+                if(polygon[i].X>=area.Left&&polygon[i].X<=area.Right&&polygon[i].Y>=area.Top&&polygon[i].Y<=area.Bottom)visible=true;
+            }
+            if(!visible)continue;
+            Color color=Files.ParseColor(region.Color,Color.FromArgb(120,160,180));
+            using(Brush fill=new SolidBrush(Color.FromArgb(12,color)))g.FillPolygon(fill,polygon);
+            using(Pen line=new Pen(Color.FromArgb(58,color),1.1f))g.DrawPolygon(line,polygon);
+        }
+        foreach(MapRegion region in regions) {
+            double[] points=region.Points;
+            if(points==null||points.Length<6)continue;
+            double sx=0,sy=0;int count=points.Length/2;
+            for(int i=0;i<count;i++){sx+=points[i*2];sy+=points[i*2+1];}
+            PointF center=Project(new V3(sx/count,sy/count,0),area,scale,cx,cy);
+            if(center.X<area.Left+20||center.X>area.Right-20||center.Y<area.Top+20||center.Y>area.Bottom-20)continue;
+            Color color=Files.ParseColor(region.Color,Color.FromArgb(160,190,205));
+            using(Brush shadow=new SolidBrush(Color.FromArgb(150,0,0,0)))
+            using(Brush text=new SolidBrush(Color.FromArgb(150,color))) {
+                g.DrawString(region.Name,smallFont,shadow,center.X+1,center.Y+1);
+                g.DrawString(region.Name,smallFont,text,center.X,center.Y);
+            }
+        }
+    }
+
+    int DrawPois(Graphics g,RectangleF area,float scale,float cx,float cy){
+        Poi[] pois=engine.MapPois;if(pois==null||pois.Length==0)return 0;
+        Dictionary<string,SolidBrush> brushes=new Dictionary<string,SolidBrush>(StringComparer.Ordinal);
+        Dictionary<string,Pen> outlines=new Dictionary<string,Pen>(StringComparer.Ordinal);
+        foreach(Poi poi in pois) {
+            if(brushes.ContainsKey(poi.Category))continue;
+            Color color=PoiColor(poi.Category);
+            brushes[poi.Category]=new SolidBrush(Color.FromArgb(242,color));
+            outlines[poi.Category]=new Pen(Color.FromArgb(225,8,16,24),1.4f);
+        }
+        List<RectangleF> labels=new List<RectangleF>();
+        int drawn=0;
+        try {
+            foreach(Poi poi in pois) {
+                if(hiddenPoiCategories.Contains(poi.Category))continue;
+                PointF p=Project(new V3(poi.X,poi.Y,poi.Z),area,scale,cx,cy);
+                if(p.X<area.Left||p.X>area.Right||p.Y<area.Top||p.Y>area.Bottom)continue;
+                SolidBrush brush=brushes[poi.Category];Pen outline=outlines[poi.Category];
+                float r=zoom>=6f?6.6f:zoom>=3f?5.4f:4.4f;
+                PointF[] diamond={new PointF(p.X,p.Y-r),new PointF(p.X+r,p.Y),new PointF(p.X,p.Y+r),new PointF(p.X-r,p.Y)};
+                g.FillPolygon(brush,diamond);g.DrawPolygon(outline,diamond);
+                drawn++;
+                if(zoom<2.4f&&poi.Category!="lifepod")continue;
+                string text=poi.Name;if(string.IsNullOrEmpty(text))continue;
+                if(text.Length>32)text=text.Substring(0,31)+"…";
+                SizeF size=g.MeasureString(text,smallFont);
+                RectangleF box=new RectangleF(p.X+8,p.Y-size.Height-2,size.Width+8,size.Height+3);
+                if(box.Right>area.Right||box.Bottom>area.Bottom)continue;
+                bool blocked=false;
+                foreach(RectangleF placed in labels)if(placed.IntersectsWith(box)){blocked=true;break;}
+                if(blocked)continue;
+                labels.Add(box);
+                using(Brush background=new SolidBrush(Color.FromArgb(172,5,12,18)))g.FillRectangle(background,box);
+                using(Pen border=new Pen(Color.FromArgb(90,PoiColor(poi.Category)),1f))g.DrawRectangle(border,box.X,box.Y,box.Width,box.Height);
+                using(Brush foreground=new SolidBrush(Color.FromArgb(235,236,246,250)))g.DrawString(text,smallFont,foreground,box.X+4,box.Y+1);
+            }
+        } finally {
+            foreach(SolidBrush brush in brushes.Values)brush.Dispose();
+            foreach(Pen pen in outlines.Values)pen.Dispose();
+        }
+        return drawn;
+    }
+
     void DrawTrail(Graphics g,RectangleF area,float scale,float cx,float cy){
         if(trail.Count<2)return;
         using(Pen pen=new Pen(Color.FromArgb(105,88,208,241),1.5f)){
@@ -236,7 +419,7 @@ internal sealed class WorldMap:Control {
         }
     }
 
-    void DrawHud(Graphics g,RectangleF area,float scale,float cx,float cy,Settings settings,int seeded,int loaded){
+    void DrawHud(Graphics g,RectangleF area,float scale,float cx,float cy,Settings settings,int seeded,int loaded,int pois){
         Frame frame=engine.Latest;
         V3 player=frame==null?new V3():frame.Player;
         string x=player.Valid?(player.X/100).ToString("0.0")+" m":"--";
@@ -252,13 +435,14 @@ internal sealed class WorldMap:Control {
             g.DrawString("X "+x+"    Y "+y,bodyFont,accent,left.X+12,left.Y+27);
             g.DrawString("Z "+z+"    朝向 "+heading,bodyFont,text,left.X+12,left.Y+44);
         }
-        RectangleF right=new RectangleF(area.Right-238,area.Top+14,224,64);
+        RectangleF right=new RectangleF(area.Right-238,area.Top+14,224,84);
         Box(g,right,Color.FromArgb(120,150,255));
         using(Brush text=new SolidBrush(Color.FromArgb(200,168,194,210)))
         using(Brush strong=new SolidBrush(Color.FromArgb(230,225,238,248))) {
             g.DrawString("世界地图",titleFont,strong,right.X+12,right.Y+7);
             g.DrawString("种子点 "+seeded+"   已加载 "+loaded,bodyFont,text,right.X+12,right.Y+27);
-            g.DrawString("缩放 "+zoom.ToString("0.0")+"x    "+FormatMeters(world.X/100)+" .. "+FormatMeters((world.X+world.Width)/100),smallFont,text,right.X+12,right.Y+44);
+            g.DrawString("兴趣点 "+pois+" / "+engine.MapPois.Length+"   群系 "+engine.MapRegions.Length,bodyFont,text,right.X+12,right.Y+44);
+            g.DrawString("缩放 "+zoom.ToString("0.0")+"x    "+FormatMeters(world.X/100)+" .. "+FormatMeters((world.X+world.Width)/100),smallFont,text,right.X+12,right.Y+64);
         }
         double barMeters=PickStep(scale,70,170);
         float barWidth=(float)(barMeters*100*scale);
@@ -270,18 +454,47 @@ internal sealed class WorldMap:Control {
             string label=barMeters>=1000?(barMeters/1000).ToString("0.#")+" km":barMeters.ToString("0")+" m";
             g.DrawString(label,smallFont,text,bx,by-19);
         }
-        string[] categories={"metal","mineral","plant","tech","organic","other"};
-        string[] names={"金属","矿物","植物","科技","生物材料","其他"};
-        float ly=area.Bottom-14-categories.Length*17;
-        using(Brush text=new SolidBrush(Color.FromArgb(185,175,198,214))) {
-            for(int i=0;i<categories.Length;i++){
-                using(Brush dot=new SolidBrush(Color.FromArgb(225,LegendColor(categories[i]))))g.FillRectangle(dot,area.Right-112,ly,9,9);
-                g.DrawString(names[i],smallFont,text,area.Right-98,ly-3);
-                ly+=17;
-            }
-        }
         using(Brush hint=new SolidBrush(Color.FromArgb(135,150,172,188)))
             g.DrawString("拖动平移 · 滚轮缩放 · 双击居中玩家",smallFont,hint,area.Left+18,area.Bottom-15);
+    }
+
+    void DrawLegendStrip(Graphics g){
+        string[] poiCategories=PoiCategories;
+        string[] poiNames=PoiNames;
+        string[] resourceCategories={"metal","mineral","plant","tech","organic","other"};
+        string[] resourceNames={"金属","矿物","植物","科技","生物材料","其他"};
+        poiLegendHits.Clear();
+        RectangleF strip=new RectangleF(12,Height-12-LegendHeight,Math.Max(10,Width-24),LegendHeight);
+        using(Brush background=new SolidBrush(Color.FromArgb(238,5,11,17)))g.FillRectangle(background,strip);
+        using(Pen border=new Pen(Color.FromArgb(70,90,160,190)))g.DrawRectangle(border,strip.X,strip.Y,strip.Width,strip.Height);
+        using(Brush caption=new SolidBrush(Color.FromArgb(170,120,170,195)))
+        using(Brush text=new SolidBrush(Color.FromArgb(220,205,220,232)))
+        using(Brush dimText=new SolidBrush(Color.FromArgb(95,150,172,188))) {
+            float y1=strip.Top+4,y2=strip.Top+30;
+            g.DrawString("POI",smallFont,caption,strip.Left+6,y1+3);
+            float poiStart=strip.Left+34;
+            float poiCell=(strip.Right-8-poiStart)/poiCategories.Length;
+            for(int i=0;i<poiCategories.Length;i++) {
+                float x=poiStart+i*poiCell;
+                bool visible=!hiddenPoiCategories.Contains(poiCategories[i]);
+                poiLegendHits[poiCategories[i]]=new RectangleF(x-2,strip.Top+1,poiCell,25);
+                PointF[] diamond={new PointF(x+3,y1+3),new PointF(x+6.2f,y1+6.5f),new PointF(x+3,y1+10),new PointF(x-0.2f,y1+6.5f)};
+                if(visible) {
+                    using(Brush dot=new SolidBrush(PoiColor(poiCategories[i])))g.FillPolygon(dot,diamond);
+                } else {
+                    using(Pen dot=new Pen(Color.FromArgb(130,PoiColor(poiCategories[i])),1f))g.DrawPolygon(dot,diamond);
+                }
+                g.DrawString(poiNames[i],smallFont,visible?text:dimText,x+10,y1);
+            }
+            g.DrawString("资源",smallFont,caption,strip.Left+6,y2+3);
+            float resStart=strip.Left+34;
+            float resCell=(strip.Right-8-resStart)/resourceCategories.Length;
+            for(int i=0;i<resourceCategories.Length;i++) {
+                float x=resStart+i*resCell;
+                using(Brush dot=new SolidBrush(Color.FromArgb(225,LegendColor(resourceCategories[i]))))g.FillRectangle(dot,x,y2+4,8,8);
+                g.DrawString(resourceNames[i],smallFont,text,x+12,y2);
+            }
+        }
     }
 
     static void Box(Graphics g,RectangleF rect,Color accent){
@@ -312,6 +525,8 @@ internal sealed class WorldMap:Control {
     protected override void OnMouseDown(MouseEventArgs e){
         base.OnMouseDown(e);
         if(e.Button!=MouseButtons.Left)return;
+        string legend=PoiLegendCategoryAt(e.Location);
+        if(legend!=null){TogglePoiCategory(legend);return;}
         if(followPlayer){
             Frame frame=engine.Latest;
             if(frame!=null&&frame.Player.Valid){
@@ -332,8 +547,27 @@ internal sealed class WorldMap:Control {
             Invalidate();return;
         }
         Frame frame=engine.Latest;Settings settings=getSettings();
-        if(frame==null||frame.Resources==null||settings==null){ClearHover();return;}
         float cx,cy;Center(area,out cx,out cy);
+        if(showPois&&engine.MapPois!=null) {
+            float bestPoi=11f;Poi foundPoi=null;PointF atPoi=PointF.Empty;
+            foreach(Poi poi in engine.MapPois) {
+                if(hiddenPoiCategories.Contains(poi.Category))continue;
+                PointF p=Project(new V3(poi.X,poi.Y,poi.Z),area,scale,cx,cy);
+                float dx=p.X-e.X,dy=p.Y-e.Y,dist=dx*dx+dy*dy;
+                if(dist<bestPoi*bestPoi){bestPoi=(float)Math.Sqrt(dist);foundPoi=poi;atPoi=p;}
+            }
+            if(foundPoi!=null) {
+                string distance="";
+                if(frame!=null&&frame.Player.Valid) {
+                    double dx=foundPoi.X-frame.Player.X,dy=foundPoi.Y-frame.Player.Y;
+                    distance="   "+(Math.Sqrt(dx*dx+dy*dy)/100.0).ToString("0")+" m";
+                }
+                string poiText=foundPoi.Name+"   "+PoiLabel(foundPoi.Category)+distance;
+                if(poiText!=hoverText||atPoi!=hoverAt){hoverText=poiText;hoverAt=atPoi;Invalidate();}
+                return;
+            }
+        }
+        if(frame==null||frame.Resources==null||settings==null){ClearHover();return;}
         float best=12f;Resource found=null;PointF at=PointF.Empty;
         foreach(Resource resource in frame.Resources){
             PointF p=Project(resource.Position,area,scale,cx,cy);

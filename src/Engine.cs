@@ -99,10 +99,28 @@ internal sealed class Engine:IDisposable {
     internal string[] TechTrace=new string[0];
     internal string[] CatalogClasses=new string[0];internal int CatalogSeeded,CatalogManifest;
     internal MapPoint[] SeededMap=new MapPoint[0];
+    internal Poi[] MapPois=new Poi[0];
+    internal MapRegion[] MapRegions=new MapRegion[0];
     static readonly Regex SeededClassPattern=new Regex("BP_[A-Za-z0-9_]+?_C(?=_|$)");
     string lastError="";
-    internal Engine(Func<Settings> getter) {getSettings=getter;}
+    internal Engine(Func<Settings> getter) {getSettings=getter;LoadMapLayers();}
     internal void Start() { thread=new Thread(Loop);thread.IsBackground=true;thread.Name="SN2 resource reader";thread.Start(); }
+    void LoadMapLayers(){
+        try {
+            string dir=AppDomain.CurrentDomain.BaseDirectory;
+            string path=Path.Combine(dir,"data","pois.json");
+            if(File.Exists(path)) {
+                PoiFile file=Files.Json.Deserialize<PoiFile>(File.ReadAllText(path));
+                if(file!=null&&file.Pois!=null)MapPois=file.Pois;
+            }
+            path=Path.Combine(dir,"data","regions.json");
+            if(File.Exists(path)) {
+                RegionFile file=Files.Json.Deserialize<RegionFile>(File.ReadAllText(path));
+                if(file!=null&&file.Regions!=null)MapRegions=file.Regions;
+            }
+            Files.Log("map layers: pois="+MapPois.Length+" regions="+MapRegions.Length);
+        } catch(Exception e) { Files.Log("map layers: "+e.Message); }
+    }
     internal void Rescan() {forceScan=true;}
     internal void Attach() {
         // .NET Framework can truncate performance-counter process names at 15 chars.

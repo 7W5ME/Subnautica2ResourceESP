@@ -31,6 +31,14 @@ v1.9：继续补全世界目录，manifest 接受类从 85 扩到 145，目录 1
 
 v2.0：新增世界地图（F8）。读取 `UWESeededResourceSpatialData.ResourceData`——`+40` 的 TArray，16057 条，元素步进 `0x100`；每个元素内有 3 组变体（四元数起点 `0x00` / `0x40` / `0x80`），判定四元数范数约 1、位置 `+0x20/+0x28/+0x30` 有限、缩放 `+0x40/+0x48/+0x50` 约 1，再从元素内 ASCII 指针取出 `PersistentLevel.BP_*_C_UAID_*` 类名。解析结果 `seeded map=7312 total=16057 no-name=1 no-class=0 rejected=839`，分类 metal 5479 / mineral 1794 / plant 19 / organic 17 / tech 3；范围 X `-366517.7 .. -105060.8`、Y `295707.7 .. 477950.0`、Z `-66405.6 .. 76.1`（厘米）。地图控件自绘网格、米制标签、比例尺、分类图例、玩家箭头（含朝向）与 240 点轨迹；左 HUD 显示 X/Y/Z（米）与朝向，右 HUD 显示种子点 / 已加载点数量与缩放。支持拖动平移、滚轮缩放、双击居中玩家。地图页的“世界种子点”“已加载物资”两个复选框独立控制图层；地图作为全貌视图不跟随物资筛选页分类开关。游戏内叠加层同步增加玩家坐标行。`status.json` 增加 `map_points`，`--diagnose` 增加 `map_points` / `map_bounds` / `map_first` / `map_categories`。界面见 `evidence\menu-v2.0-map.png`。
 
+v2.1：地图新增兴趣点与生物群系图层。`data\pois.json` 收录 108 个兴趣点（沉船 24、废弃基地 13、黑匣子 37、兴趣点 9、生物改造舱 7、外星结构 5、绽放节点 5、天使梳 4、利维坦 3、救生舱 1），字段为 `{name,category,x,y,z}`，坐标单位厘米；`data\regions.json` 收录 12 个生物群系多边形，字段为 `{name,color,points:[x0,y0,x1,y1,...]}`。地图下方改为独立横条图例，POI 10 类与资源 6 类分两行显示；缩放小于 2.4x 时只标注救生舱，其余标签做碰撞跳过。地图页顶部改为两行控件：按钮行（适应世界 / 居中玩家 / +/- / 导入地图配置）与图层行（世界种子点 / 已加载物资 / 兴趣点 / 生物群系）。
+
+“导入地图配置”读取 sn2map / MapGenie 风格的用户配置 JSON，仅使用其中的 `categoryVisible` 节点；该文件只记录分类显隐，不含坐标。映射为 `Locations::Wreck` → 沉船、`Locations::Abandoned Base` → 废弃基地、`Locations::Lifepod` → 救生舱、`Locations::Point of Interest` → 兴趣点、`Locations::Alien Structure` → 外星结构、`Communications::Blackbox` → 黑匣子；未在配置中出现的生物改造舱 / 绽放节点 / 天使梳 / 利维坦保持显示。导入后对应图例变为空心并变暗，点击图例项可单独开关。配置导入为会话级状态，重启后恢复全部显示。
+
+自动化入口：向工作区写入 `import-config.request`（内容为目标 JSON 的绝对路径）即可让运行中的实例导入；`ResourceESP.exe --import-config <path>` 用于离线解析并输出 `evidence\sn2map-import-cli.json`。实测导入 `sn2map-user-config-20261211-1638..json` 得到 `applied=6 hidden=lifepod,wreck,base,poi,alien,blackbox`，地图兴趣点从 108 降到 17 个可见（其余为 bio / bloom / angel / leviathan），图例前六项空心。界面见 `evidence\menu-v2.1-map.png` 与 `evidence\menu-v2.1-import-hidden.png`。
+
+数据来源：兴趣点来自 `wiki.subnautica.com/sn2/Map:Proteus?action=raw`（CC BY-NC-SA 3.0）；黑匣子与生物群系来自 `github.com/joric/subnautica` 的 `data/markers.json`、`data/regions.json`（Unlicense）。项目代码为 MIT，地图数据沿用上游许可；`data\pois.json` 与 `data\regions.json` 的 `source` 字段保留来源声明。
+
 | 对象 | 字段 | 偏移 |
 | --- | --- | --- |
 | `BP_WorldSupplyLocker_C` | `StartupItems` / `Inventory` / `SaveComponent` / `bStartupItemsHaveBeenAdded` | 728 / 752 / 760 / 768 |
@@ -79,6 +87,7 @@ v2.0：新增世界地图（F8）。读取 `UWESeededResourceSpatialData.Resourc
 ## 当前版本与数据范围
 
 - 已验证游戏版本：`0.2.0.2-142521`，Unreal Engine 5.7（另保留 `0.2.0.1-141370` 布局）。
+- 地图静态数据：108 个兴趣点 + 12 个生物群系，随 `data\` 目录发布；版本与来源见 `data\pois.json`、`data\regions.json` 的 `source` / `generated` 字段。
 - 启动器 `Subnautica2.exe` SHA-256：`464059FBA2A71A20F694FD699E6002D3BC63648046E057F2C9E531843DA375BF`。
 - 游戏主进程 `Subnautica2-Win64-Shipping.exe` SHA-256：`5EDE90F7161734C41E56F6712FC694C7F676D6D5254DFD178DCCC14EDCECDC10`。
 - 世界目录从游戏安装根目录 `Manifest_UFSFiles_Win64.txt` 读取（进程路径向上查找，最多 6 层）；例如 `<SteamLibrary>\steamapps\common\Subnautica2\Manifest_UFSFiles_Win64.txt`。
@@ -116,6 +125,7 @@ Set-Location <仓库目录>
 & .\build.ps1
 & .\ResourceESP.exe --self-test
 & .\ResourceESP.exe --diagnose
+& .\ResourceESP.exe --import-config .\sn2map-user-config.json
 ```
 
 构建依赖 Windows 自带 .NET Framework 4.x 编译器，运行无额外依赖。重新构建前通过菜单退出 ESP。

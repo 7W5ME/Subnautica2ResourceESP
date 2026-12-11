@@ -1,6 +1,6 @@
 # Subnautica 2 ESP
 
-Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的世界 Actor 与资源目录，在游戏画面上绘制矿物、植物、科技碎片、生物材料与补给箱标记，并提供三级物资筛选、样式规则和即时状态统计。
+Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的世界 Actor 与资源目录，在游戏画面上绘制矿物、植物、科技碎片、生物材料与补给箱标记，并提供三级物资筛选、样式规则和即时状态统计。世界地图叠加 108 个兴趣点与 12 个生物群系。
 
 本项目为外部程序，不修改游戏文件，不注入 DLL。支持游戏版本 `0.2.0.2-142521`，并保留 `0.2.0.1-141370` 的布局。
 
@@ -8,9 +8,12 @@ Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的
 
 ![世界地图](docs/screenshot-map.png)
 
+![导入 sn2map 配置后的地图](docs/screenshot-map-filtered.png)
+
 ## 功能
 - 三级筛选：分类总开关 → 类型（小矿 / 散落物、中矿 / 资源节点、大矿脉 / 矿床）→ 独立物品。上级关闭时下级全部隐藏，重新打开后保留勾选。
-- 世界地图（`F8`）：读取世界种子表，绘制 7312 个金属 / 矿物 / 植物 / 科技 / 生物材料点位；实时显示玩家坐标、朝向与轨迹，支持拖动、缩放和图层开关。
+- 世界地图（`F8`）：读取世界种子表，绘制 7312 个金属 / 矿物 / 植物 / 科技 / 生物材料点位；叠加 108 个兴趣点（沉船、废弃基地、黑匣子、外星结构、救生舱、改造舱、绽放节点、天使梳、利维坦）与 12 个生物群系多边形；实时显示玩家坐标、朝向与轨迹，支持拖动、缩放和图层开关。
+- 地图配置：可导入 sn2map / MapGenie 风格用户配置的 `categoryVisible`，映射到 6 个官方向导分类；点击地图底部 POI 图例可随时单独开关任一分类。
 - 补给箱处理：空箱直接过滤。
 - 蓝图过滤：已解锁的科技目标不再显示；未解锁碎片保留。
 - 显示样式：点 / 菱形 / 图标三种形状；金属、矿物、植物、科技、生物材料五套内置分类图标；自定义颜色、距离、大小、透明度。
@@ -69,6 +72,7 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 .\ResourceESP.exe --self-test   # 无游戏环境下运行投影、筛选、设置、渲染自检
 .\ResourceESP.exe --diagnose    # 连接当前游戏，输出 evidence\diagnostic.json 与三套形状截图
 .\ResourceESP.exe --pid <PID>   # 指定游戏进程
+.\ResourceESP.exe --import-config <sn2map-user-config.json>  # 解析分类显隐，输出 evidence\sn2map-import-cli.json
 ```
 
 ## 工作方式
@@ -107,9 +111,20 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 
 ## 世界地图
 
-`F8` 打开。地图读取 `UWESeededResourceSpatialData.ResourceData` 的 16057 条种子记录，解析出 7312 个资源坐标（金属 5479、矿物 1794、植物 19、生物材料 17、科技 3），范围 X `-3665.2 .. -1050.6 m`、Y `2957.1 .. 4779.5 m`、Z `-664.1 .. 0.8 m`。
+`F8` 打开。地图读取 `UWESeededResourceSpatialData.ResourceData` 的 16057 条种子记录，解析出 7312 个资源坐标（金属 5479、矿物 1794、植物 19、生物材料 17、科技 3），范围 X `-3665.2 .. -1050.6 m`、Y `2957.1 .. 4779.5 m`、Z `-664.1 .. 0.8 m`。兴趣点层来自 `data\pois.json`（108 条：沉船 24、废弃基地 13、黑匣子 37、兴趣点 9、生物改造舱 7、外星结构 5、绽放节点 5、天使梳 4、利维坦 3、救生舱 1），生物群系层来自 `data\regions.json`（12 个多边形）。
 
-地图默认以玩家为中心，左 HUD 显示 X/Y/Z（米）与朝向，中心白色箭头为玩家，蓝线为轨迹。`适应世界` 显示全部种子点，`居中玩家` 回到当前位置；滚轮缩放、拖动平移、双击居中。地图是全貌视图，不受物资筛选页的分类 / 类型 / 物品开关影响，只由“世界种子点”“已加载物资”两个复选框控制图层。
+地图默认以玩家为中心，左 HUD 显示 X/Y/Z（米）与朝向，中心白色箭头为玩家，蓝线为轨迹。`适应世界` 显示全部种子点，`居中玩家` 回到当前位置；滚轮缩放、拖动平移、双击居中。地图是全貌视图，不受物资筛选页的分类 / 类型 / 物品开关影响，只由地图页的“世界种子点”“已加载物资”“兴趣点”“生物群系”四个复选框控制图层。
+
+地图页的“导入地图配置”可读取 sn2map 用户配置 JSON（仅使用 `categoryVisible`，该文件本身不含坐标）。映射关系：`Locations::Wreck` → 沉船、`Locations::Abandoned Base` → 废弃基地、`Locations::Lifepod` → 救生舱、`Locations::Point of Interest` → 兴趣点、`Locations::Alien Structure` → 外星结构、`Communications::Blackbox` → 黑匣子。导入后分类图例变为空心并变暗；点击图例任一项即可恢复或再次隐藏。配置导入为会话级状态，重启 ESP 后默认全部显示。
+
+### 地图数据来源与许可
+
+| 数据 | 来源 | 许可 |
+| --- | --- | --- |
+| 兴趣点（沉船 / 基地 / 救生舱 / 外星结构 / 交互点 / 改造舱 / 绽放节点 / 天使梳 / 利维坦） | `wiki.subnautica.com/sn2/Map:Proteus?action=raw` | CC BY-NC-SA 3.0 |
+| 黑匣子、生物群系多边形 | `github.com/joric/subnautica` 的 `data/markers.json`、`data/regions.json` | Unlicense |
+
+项目代码为 MIT；`data\pois.json` 与 `data\regions.json` 中的数据沿用上述上游许可，再分发时请保留 `source` 字段与本节说明。`sn2map` 用户配置只提供分类显隐偏好，不含地图坐标，也不改变数据许可。
 
 ## 文件说明
 
@@ -125,6 +140,8 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 | `tools\verify_ui.py` | 开发工具：触发界面筛选回归并截图 |
 | `tools\verify_keyboard.py` | 开发工具：触发真实按键回归 |
 | `docs\USAGE.zh-CN.md` | 详细使用说明与版本记录 |
+| `data\pois.json` | 108 个兴趣点（名称 / 分类 / X / Y / Z，单位厘米）及来源声明 |
+| `data\regions.json` | 12 个生物群系多边形（名称 / 颜色 / 扁平坐标数组） |
 
 运行时生成（不纳入版本控制）：`settings.json`、`status.json`、`ResourceESP.log`、`evidence\`、`icons\`、`error.txt`、`*.request`。
 
@@ -150,6 +167,7 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 - v1.7：科技分类按已解锁蓝图过滤，蓝图签名去掉 `DA/BP/ScanData/Recipe/Fragment/...` 结构词后比对。
 - v1.8：物资筛选改为世界目录，不再只列当前加载区域；接入 seeded 数据与 manifest。
 - v2.0：新增世界地图（`F8`），解析 7312 个世界种子资源坐标，实时显示玩家坐标 / 朝向 / 轨迹；游戏内 HUD 增加坐标行；`status.json` 增加 `map_points`，`--diagnose` 增加地图边界与分类统计。
+- v2.1：地图新增 108 个兴趣点与 12 个生物群系图层；POI 图例改为地图下方独立横条并支持点击开关分类；新增 sn2map 用户配置导入（`categoryVisible` → 6 类 POI）、`--import-config` 与 `import-config.request`；`status.json` 增加 `pois` / `regions`，`--diagnose` 增加 `poi_count` / `region_count` / `poi_categories` / `poi_first`。
 
 更完整的界面说明、筛选逻辑与实测记录见 [`docs/USAGE.zh-CN.md`](docs/USAGE.zh-CN.md)。
 
@@ -162,10 +180,10 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 
 ## English overview
 
-External resource ESP overlay for **Subnautica 2** (single-player, UE 5.7). It reads the running `Subnautica2-Win64-Shipping.exe` process, enumerates world actors and the seeded/manifest resource catalog, then draws resource markers in a transparent overlay. Features include a 198-class world catalog, three-level category/type/item filters, opened-crate and empty-locker filtering, unlocked-blueprint filtering, custom style rules, and a dark borderless menu with a world map (`F8`) showing 7312 seeded resource points and live player coordinates.
+External resource ESP overlay for **Subnautica 2** (single-player, UE 5.7). It reads the running `Subnautica2-Win64-Shipping.exe` process, enumerates world actors and the seeded/manifest resource catalog, then draws resource markers in a transparent overlay. Features include a 198-class world catalog, three-level category/type/item filters, opened-crate and empty-locker filtering, unlocked-blueprint filtering, custom style rules, and a dark borderless menu with a world map (`F8`) showing 7312 seeded resource points, 108 POIs, 12 biome polygons, live player coordinates, and optional import of sn2map category-visibility configs.
 
 Requirements: Windows 10/11 x64, .NET Framework 4.x, administrator rights, game build `0.2.0.2-142521` (legacy `0.2.0.1-141370` layout also included). Build with `powershell -ExecutionPolicy Bypass -File .\build.ps1`, then run `启动物资ESP.cmd` or `launch.ps1`. Hotkeys: `Insert`/`F6`/`F9`/`Home` menu, `F8` world map, `F10` toggle markers, `F7` rescan.
 
 ## License
 
-MIT License. See [`LICENSE`](LICENSE).
+MIT License for the code. See [`LICENSE`](LICENSE). Map POI data is CC BY-NC-SA 3.0 (Subnautica wiki) and blackbox/biome data is Unlicense (joric/subnautica); see “地图数据来源与许可”.

@@ -100,6 +100,22 @@ internal class MapPoint {
     public V3 Position;
     public string ClassName,Label,Category;
 }
+#pragma warning disable 0649
+internal class Poi {
+    public string Name,Category;
+    public double X,Y,Z;
+}
+internal class PoiFile {
+    public Poi[] Pois=new Poi[0];
+}
+internal class MapRegion {
+    public string Name,Color;
+    public double[] Points=new double[0];
+}
+internal class RegionFile {
+    public MapRegion[] Regions=new MapRegion[0];
+}
+#pragma warning restore 0649
 internal class Frame {
     public DateTime Time=DateTime.UtcNow; public Camera Camera; public V3 Player;
     public Resource[] Resources=new Resource[0]; public int Actors,Levels,ScanMs,FilteredGathered,FilteredHidden,FilteredOpened,FilteredEmpty,FilteredUnlocked,UnlockedBlueprints;

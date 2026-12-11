@@ -143,23 +143,49 @@ internal sealed class Menu:Form {
         page.Controls.Add(general);
     }
     void BuildMap(Panel page){
-        Panel top=new Panel{Dock=DockStyle.Top,Height=58,BackColor=Color.FromArgb(22,24,29)};
+        Panel top=new Panel{Dock=DockStyle.Top,Height=118,BackColor=Color.FromArgb(22,24,29)};
         Label title=new Label{Text="世界地图",Dock=DockStyle.Top,Height=26,Font=new Font(Font.FontFamily,12,FontStyle.Bold),ForeColor=Color.White};
-        Label sub=new Label{Text="世界种子点 + 当前区域物资 · 玩家坐标实时定位 · 拖动平移 / 滚轮缩放 / 双击居中",Dock=DockStyle.Top,Height=20,ForeColor=Color.FromArgb(137,167,182)};
-        FlowLayoutPanel actions=new FlowLayoutPanel{Dock=DockStyle.Right,Width=475,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Padding=new Padding(0,12,0,0)};
-        Button fit=Button("适应世界",delegate{map.FitWorld();});fit.Width=90;actions.Controls.Add(fit);
-        Button center=Button("居中玩家",delegate{map.CenterPlayer();});center.Width=90;actions.Controls.Add(center);
-        Button zin=Button("+",delegate{map.ZoomIn();});zin.Width=34;actions.Controls.Add(zin);
-        Button zout=Button("-",delegate{map.ZoomOut();});zout.Width=34;actions.Controls.Add(zout);
-        CheckBox seeded=new CheckBox{Text="世界种子点",Checked=true,AutoSize=true,Margin=new Padding(14,7,4,3),ForeColor=ForeColor};
+        Label sub=new Label{Text="资源点 + 兴趣点 + 生物群系 · 玩家坐标实时定位 · 拖动平移 / 滚轮缩放 / 双击居中",Dock=DockStyle.Top,Height=20,ForeColor=Color.FromArgb(137,167,182)};
+        FlowLayoutPanel actions=new FlowLayoutPanel{Dock=DockStyle.Top,Height=36,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Padding=new Padding(0,3,0,0)};
+        Button fit=Button("适应世界",delegate{map.FitWorld();});fit.Width=86;actions.Controls.Add(fit);
+        Button center=Button("居中玩家",delegate{map.CenterPlayer();});center.Width=86;actions.Controls.Add(center);
+        Button zin=Button("+",delegate{map.ZoomIn();});zin.Width=30;actions.Controls.Add(zin);
+        Button zout=Button("-",delegate{map.ZoomOut();});zout.Width=30;actions.Controls.Add(zout);
+        Button import=Button("导入地图配置",delegate{ImportSn2Map();});import.Width=108;actions.Controls.Add(import);
+        FlowLayoutPanel layers=new FlowLayoutPanel{Dock=DockStyle.Top,Height=30,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Padding=new Padding(0,2,0,0)};
+        CheckBox seeded=new CheckBox{Text="世界种子点",Checked=true,AutoSize=true,Margin=new Padding(2,4,16,3),ForeColor=ForeColor};
         seeded.CheckedChanged+=delegate{map.ShowSeeded=seeded.Checked;};
-        CheckBox loaded=new CheckBox{Text="已加载物资",Checked=true,AutoSize=true,Margin=new Padding(8,7,0,3),ForeColor=ForeColor};
+        CheckBox loaded=new CheckBox{Text="已加载物资",Checked=true,AutoSize=true,Margin=new Padding(0,4,16,3),ForeColor=ForeColor};
         loaded.CheckedChanged+=delegate{map.ShowLoaded=loaded.Checked;};
-        actions.Controls.Add(seeded);actions.Controls.Add(loaded);
-        top.Controls.Add(actions);top.Controls.Add(sub);top.Controls.Add(title);
+        CheckBox pois=new CheckBox{Text="兴趣点",Checked=true,AutoSize=true,Margin=new Padding(0,4,16,3),ForeColor=ForeColor};
+        pois.CheckedChanged+=delegate{map.ShowPois=pois.Checked;};
+        CheckBox regions=new CheckBox{Text="生物群系",Checked=true,AutoSize=true,Margin=new Padding(0,4,0,3),ForeColor=ForeColor};
+        regions.CheckedChanged+=delegate{map.ShowRegions=regions.Checked;};
+        layers.Controls.Add(seeded);layers.Controls.Add(loaded);layers.Controls.Add(pois);layers.Controls.Add(regions);
+        top.Controls.Add(layers);top.Controls.Add(actions);top.Controls.Add(sub);top.Controls.Add(title);
         map.Dock=DockStyle.Fill;map.Margin=new Padding(0);
-        Label hint=new Label{Dock=DockStyle.Bottom,Height=24,Text="地图坐标单位为米；绿色/蓝色/紫色/粉色点对应植物、矿物、科技与生物材料。F8 随时打开地图。",ForeColor=Color.FromArgb(129,151,166)};
+        Label hint=new Label{Dock=DockStyle.Bottom,Height=24,Text="地图坐标单位为米；圆点=物资，菱形=兴趣点；悬停查看名称与距离；点击底部 POI 图例可开关分类。F8 随时打开地图。",ForeColor=Color.FromArgb(129,151,166)};
         page.Controls.Add(map);page.Controls.Add(hint);page.Controls.Add(top);
+    }
+    void ImportSn2Map(){
+        using(OpenFileDialog dialog=new OpenFileDialog()) {
+            dialog.Filter="sn2map 用户配置 (*.json)|*.json|所有文件 (*.*)|*.*";
+            dialog.Title="导入 sn2map 用户配置";
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+            try {
+                int applied=ApplySn2MapConfig(dialog.FileName);
+                string[] hidden=map.HiddenPoiCategories;
+                MessageBox.Show(this,"已应用 "+applied+" 个分类显隐设置，当前隐藏 "+hidden.Length+" 个分类。\n点击地图底部 POI 图例可单独开关。","地图配置",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            } catch(Exception e) {
+                Files.Log("sn2map import: "+e);
+                MessageBox.Show(this,"导入失败："+e.Message,"地图配置",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            }
+        }
+    }
+    internal int ApplySn2MapConfig(string path){
+        int applied=map.ApplySn2MapConfig(path);
+        Files.WriteJson("evidence/sn2map-import.json",new{file=Path.GetFileName(path),applied=applied,hidden=map.HiddenPoiCategories});
+        return applied;
     }
     void LoadSettings(){
         loading=true;enabled.Checked=current.Enabled;shape.SelectedItem=current.Shape;
