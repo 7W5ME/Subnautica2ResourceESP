@@ -193,7 +193,7 @@ internal sealed class Menu:Form {
     void BuildMemory(Panel page){
         FlowLayoutPanel body=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};
         body.Controls.Add(new Label{Text="内存功能",Font=new Font(Font.FontFamily,13,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,4,0,7),ForeColor=Color.White});
-        body.Controls.Add(new Label{Text="运行时写入游戏内存，不修改存档。背包容量对应 UWEInventoryComponent.MaxItems；应用后关闭并重新打开背包即可看到新增格子。",Width=650,Height=38,ForeColor=Color.FromArgb(154,183,196)});
+        body.Controls.Add(new Label{Text="运行时写入游戏内存，不修改存档。容量同时写入 UWEInventoryComponent.MaxItems 与背包存储容器上限；应用后关闭并重新打开背包即可看到新增格子。",Width=650,Height=38,ForeColor=Color.FromArgb(154,183,196)});
         FlowLayoutPanel row=Row("背包容量（格）");
         backpackCapacity.Minimum=5;backpackCapacity.Maximum=500;backpackCapacity.Increment=5;backpackCapacity.Width=110;backpackCapacity.Height=29;
         backpackCapacity.BackColor=Color.FromArgb(25,43,55);backpackCapacity.ForeColor=ForeColor;backpackCapacity.Value=23;
@@ -384,8 +384,9 @@ internal sealed class Menu:Form {
         Frame f=engine.Latest;
         status.Text=f.Status+(f.Camera==null?"":"  ·  "+f.Resources.Length+" 个资源点  ·  "+f.ScanMs+"ms / 扫描"+(engine.SeededMap.Length>0?"  ·  地图 "+engine.SeededMap.Length+" 点":"")+(f.FilteredUnlocked>0?"  ·  已隐藏 "+f.FilteredUnlocked+" 个已解锁科技":""));
         string currentCapacity=f.BackpackCapacity>0?f.BackpackCapacity+" 格":"--";
+        string containerCapacity=f.BackpackContainerCapacity>0?f.BackpackContainerCapacity+" 格":"--";
         string targetCapacity=current.BackpackCapacity>0?current.BackpackCapacity+" 格":"未设置";
-        backpackStatus.Text="当前容量 "+currentCapacity+" · 目标 "+targetCapacity+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);
+        backpackStatus.Text="当前容量 "+currentCapacity+" · 容器 "+containerCapacity+" · 目标 "+targetCapacity+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);
     }
     internal void ShowMenu(){Show();WindowState=FormWindowState.Normal;Activate();BringToFront();Native.Foreground(Handle);UpdateStatus();RefreshResources(true);}
     internal void ShowMap(){ShowMenu();ShowPage(1);map.Invalidate();}

@@ -39,13 +39,14 @@ v2.1：地图新增兴趣点与生物群系图层。`data\pois.json` 收录 108 
 
 数据来源：兴趣点来自 `wiki.subnautica.com/sn2/Map:Proteus?action=raw`（CC BY-NC-SA 3.0）；黑匣子与生物群系来自 `github.com/joric/subnautica` 的 `data/markers.json`、`data/regions.json`（Unlicense）。项目代码为 MIT，地图数据沿用上游许可；`data\pois.json` 与 `data\regions.json` 的 `source` 字段保留来源声明。
 
-v2.2：新增菜单第 5 页“⚙ 内存功能”，自定义玩家背包容量。玩家背包是 Pawn 上的 `UWEInventoryComponent`（实例名 `InventoryComponent`，`InventoryId=8`），程序读取 `MaxItems`（`+0x134`，`int32`）并写入目标值，范围 5–500。原版容量 23；实测写入 60 后游戏内背包变为 7 列 × 9 行共 60 格，写入与读回一致；写回 23 恢复原版。写入通过 `WriteProcessMemory` 完成，`OpenProcess` 权限为 `PROCESS_VM_READ|PROCESS_VM_WRITE|PROCESS_VM_OPERATION|PROCESS_QUERY_INFORMATION`（`0x438`）。页面提供“应用容量”“恢复原版 23”“读取当前”与 50 / 100 / 200 快捷按钮，并可勾选“进入存档后自动应用”：ESP 每 2 秒检查当前容量，发现被读档或游戏重置回 23 时自动重写。`settings.json` 持久化 `BackpackCapacity` 与 `BackpackAutoApply`；`status.json` 增加 `backpack_capacity` / `backpack_target` / `backpack_status`。命令行：`--inventory-capacity` 读取，`--set-inventory-capacity <n>` 写入，`--inventory-probe` 输出 `evidence\inventory-probe.json`（含 `UWEInventoryComponent` 全部属性偏移）。验证见 `evidence\inventory-capacity.json`（写入与读回一致）、`evidence\menu-memory.png`、`evidence\game-inventory-60.png`。
+v2.2：新增菜单第 5 页“⚙ 内存功能”，自定义玩家背包容量。玩家背包是 Pawn 上的 `UWEInventoryComponent`（实例名 `InventoryComponent`，`InventoryId=8`），程序同时写入两处上限，范围 5–500：`UWEInventoryComponent.MaxItems`（`+0x134`，`int32`）与 `UWEInventoryStorage.StorageContainers`（`+0x2F0`，元素 `0x38`）中 `InventoryId=8` 条目的 `Capacity`（`+0x30`，`int32`）。只写 `MaxItems` 时 UI 会显示更多格子，但容器仍按 23 格判定已满，物品放不进去；本版本双写并读回校验，任一处不一致即报“写入失败”。原版容量 23；实测组件与容器均为 100，23 件物品占用后仍有 77 格可用；写入 88 再写回 100 时两处同步变化。写入通过 `WriteProcessMemory` 完成，`OpenProcess` 权限为 `PROCESS_VM_READ|PROCESS_VM_WRITE|PROCESS_VM_OPERATION|PROCESS_QUERY_INFORMATION`（`0x438`）。页面提供“应用容量”“恢复原版 23”“读取当前”与 50 / 100 / 200 快捷按钮，并可勾选“进入存档后自动应用”：ESP 每 2 秒检查组件与容器两个值，发现任一被读档或游戏重置时自动重写。`settings.json` 持久化 `BackpackCapacity` 与 `BackpackAutoApply`；`status.json` 增加 `backpack_capacity` / `backpack_container_capacity` / `backpack_target` / `backpack_status`。命令行：`--inventory-capacity` 读取（输出 `current` 与 `container`），`--set-inventory-capacity <n>` 双写（输出 `before/after/container_before/container_after`），`--inventory-probe` 输出 `evidence\inventory-probe.json`（含 `UWEInventoryComponent` 全部属性偏移）。验证见 `evidence\inventory-capacity.json`、`evidence\menu-memory.png`、`evidence\game-inventory-60.png`。
 
 | 对象 | 字段 | 偏移 |
 | --- | --- | --- |
 | `BP_WorldSupplyLocker_C` | `StartupItems` / `Inventory` / `SaveComponent` / `bStartupItemsHaveBeenAdded` | 728 / 752 / 760 / 768 |
 | `UWEInventoryComponent` | `InventoryId` / `MaxItems` | 296（`0x128`）/ 308（`0x134`） |
-| `UWEInventoryStorage` | `StorageContainers`（噪声）/ 物品真值表 | 752 / `0x410` |
+| `UWEInventoryStorage` | `StorageContainers`（TArray，元素 0x38）/ 物品真值表 | 752（`0x2F0`）/ `0x410` |
+| 容器条目（0x38） | InventoryId / Capacity | +0x00 / +0x30 |
 | 物品表元素（0x40） | InventoryId / ItemType / 数量 / flags | +0x0C / +0x20 / +0x28 / +0x2C |
 | `BP_*` 科技实体 | `UWEAssetData` 组件 | 760（按类名解析） |
 | `UWEAssetDataComponent` | `AssetUserData`（TArray） | 128 |
@@ -90,11 +91,13 @@ v2.2：新增菜单第 5 页“⚙ 内存功能”，自定义玩家背包容量
 
 1. 打开菜单（`Insert` / `F6` / `F9` / `Home`），点左侧第 5 项“⚙ 内存功能”。
 2. 在“背包容量”输入 5–500 之间的目标格数，点“应用容量”；或直接点 50 / 100 / 200 快捷按钮。
-3. 状态行显示“当前容量 / 目标 / 已找到玩家背包”。写入成功后关开一次背包即可看到新格数。
+3. 状态行显示“当前容量 · 容器 · 目标”与定位结果；两个容量都等于目标值才算写入成功。写入成功后关开一次背包即可看到新格数并正常拾取物品。
 4. 勾选“进入存档后自动应用”，读档或重启游戏后 ESP 会自动把容量重写为目标值；不勾选则只应用一次，游戏重置后需手动再点。
 5. “恢复原版 23”立即写回 23 格；“读取当前”刷新显示。
 
-容量只存在于当前游戏进程内存，不写入存档文件；退出游戏后恢复原版。数值过大时背包 UI 可能超出屏幕，建议 50–100 格。若状态显示“未找到玩家背包”，先进入存档并等待 1–2 秒，或按 `F7` 重新扫描。
+本功能会同时写入 `MaxItems` 与存储容器上限：前者控制物品放入校验，后者控制容器与背包 UI 的可用格数。只改 `MaxItems` 会造成“看得见新格子但放不进物品”的假容量；只改容器则可能被组件校验拒绝。状态行与 `status.json` 的 `backpack_capacity` / `backpack_container_capacity` 都应等于目标值。
+
+容量只存在于当前游戏进程内存，不写入存档文件；退出游戏后恢复原版。数值过大时背包 UI 可能超出屏幕，建议 50–100 格。若状态显示“未找到玩家背包”或“容器上限未找到”，先进入存档并等待 1–2 秒，或按 `F7` 重新扫描。
 
 ## 当前版本与数据范围
 

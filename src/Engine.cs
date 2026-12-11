@@ -95,8 +95,8 @@ internal sealed class Engine:IDisposable {
     readonly List<StorageRef> storages=new List<StorageRef>();
     HashSet<int> filledInventories; bool storageDirty;
     long nextStorageDiscover;
-    ulong backpackPtr,backpackClass,backpackPawn;int backpackMaxOffset,backpackId;
-    int pendingCapacity,knownCapacity,knownTarget;string backpackStatus="";
+    ulong backpackPtr,backpackClass,backpackPawn,backpackContainerField;int backpackMaxOffset,backpackId;
+    int pendingCapacity,knownCapacity,knownContainerCapacity,knownTarget;string backpackStatus="";
     long nextCapacityRead,nextCapacityAuto;
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     static long NowMs(){return (long)(DateTime.UtcNow-Epoch).TotalMilliseconds;}
@@ -180,24 +180,58 @@ internal sealed class Engine:IDisposable {
         }
         throw new InvalidOperationException("未找到玩家背包 InventoryComponent");
     }
-    internal int ReadBackpackCapacity() { return FindPlayerInventory().Max; }
-    internal bool SetBackpackCapacity(int capacity,out int before,out int after) {
+    bool TryFindBackpackContainer(int id,out ulong field,out int capacity) {
+        field=0;capacity=-1;
+        for(int attempt=0;attempt<2;attempt++) {
+            if(storages.Count==0) { try{DiscoverStorages();}catch{} }
+            foreach(StorageRef s in storages) {
+                ulong cp;try{cp=r.Q(s.Ptr+16);}catch{continue;}
+                if(r.ClassName(cp)!="UWEInventoryStorage")continue;
+                int off;try{off=r.Offset(cp,"StorageContainers",752);}catch{continue;}
+                ulong data=r.Q(s.Ptr+(ulong)off);int num=r.I(s.Ptr+(ulong)off+8),cap=r.I(s.Ptr+(ulong)off+12);
+                if(data<65536||num<1||num>4096||cap<num||cap>8192)continue;
+                int n=Math.Min(num,4096);byte[] buf=r.Read(data,n*0x38);
+                for(int i=0;i<n;i++) {
+                    if(BitConverter.ToInt32(buf,i*0x38)!=id)continue;
+                    field=data+(ulong)(i*0x38)+0x30;capacity=BitConverter.ToInt32(buf,i*0x38+0x30);
+                    return true;
+                }
+            }
+            storages.Clear();try{DiscoverStorages();}catch{}
+        }
+        return false;
+    }
+    internal int ReadBackpackCapacity(out int containerCapacity) {
+        PlayerInventoryRef inv=FindPlayerInventory();
+        ulong field;int cap;
+        if(TryFindBackpackContainer(inv.Id,out field,out cap)) { backpackContainerField=field;containerCapacity=cap; }
+        else { backpackContainerField=0;containerCapacity=-1; }
+        return inv.Max;
+    }
+    internal bool SetBackpackCapacity(int capacity,out int before,out int after,out int containerBefore,out int containerAfter) {
         if(capacity<5||capacity>500)throw new ArgumentOutOfRangeException("capacity","背包容量需在 5..500");
         PlayerInventoryRef inv=FindPlayerInventory();
         before=inv.Max;
         bool wrote=r.WInt(inv.Ptr+(ulong)inv.MaxOffset,capacity);
         after=r.I(inv.Ptr+(ulong)inv.MaxOffset);
-        Files.Log("inventory capacity: id="+inv.Id+" ptr=0x"+inv.Ptr.ToString("X")+" "+before+" -> "+capacity+" write="+wrote+" readback="+after);
-        return wrote&&after==capacity;
+        ulong field;int cap;containerBefore=-1;containerAfter=-1;
+        bool hasContainer=TryFindBackpackContainer(inv.Id,out field,out cap);
+        if(hasContainer) {
+            containerBefore=cap;
+            r.WInt(field,capacity);
+            containerAfter=r.I(field);
+        }
+        Files.Log("inventory capacity: id="+inv.Id+" ptr=0x"+inv.Ptr.ToString("X")+" component "+before+" -> "+capacity+" write="+wrote+" readback="+after+" container "+containerBefore+" -> "+containerAfter);
+        return wrote&&after==capacity&&hasContainer&&containerAfter==capacity;
     }
     internal void RequestBackpackCapacity(int capacity) { pendingCapacity=capacity; }
     void UpdateBackpack(Settings s,long now) {
         if(now>=nextCapacityRead) {
             try {
-                knownCapacity=ReadBackpackCapacity();
-                backpackStatus=knownCapacity>0?"已找到玩家背包":"未找到玩家背包";
+                knownCapacity=ReadBackpackCapacity(out knownContainerCapacity);
+                backpackStatus=knownCapacity<=0?"未找到玩家背包":(knownContainerCapacity<0?"已找到玩家背包 · 容器上限未找到":(knownContainerCapacity==knownCapacity?"已找到玩家背包":"组件 "+knownCapacity+" / 容器 "+knownContainerCapacity));
             } catch(Exception e) {
-                knownCapacity=0;backpackStatus=e.Message;
+                knownCapacity=0;knownContainerCapacity=-1;backpackStatus=e.Message;
             }
             nextCapacityRead=now+2000;
         }
@@ -205,14 +239,14 @@ internal sealed class Engine:IDisposable {
         int request=Interlocked.Exchange(ref pendingCapacity,0);
         if(request>0) {
             try {
-                int before,after;bool ok=SetBackpackCapacity(request,out before,out after);
-                knownCapacity=after;knownTarget=request;
-                backpackStatus=ok?("已写入 "+before+" → "+after):"写入失败";
+                int before,after,containerBefore,containerAfter;bool ok=SetBackpackCapacity(request,out before,out after,out containerBefore,out containerAfter);
+                knownCapacity=after;knownContainerCapacity=containerAfter;knownTarget=request;
+                backpackStatus=ok?("已写入 "+before+" → "+after+" · 容器 "+containerBefore+" → "+containerAfter):"写入失败";
             } catch(Exception e) {
                 backpackStatus=e.Message;Files.Log("capacity: "+e.Message);
             }
         }
-        if(s!=null&&s.BackpackAutoApply&&s.BackpackCapacity>0&&knownCapacity>0&&knownCapacity!=s.BackpackCapacity&&now>=nextCapacityAuto) {
+        if(s!=null&&s.BackpackAutoApply&&s.BackpackCapacity>0&&knownCapacity>0&&(knownCapacity!=s.BackpackCapacity||(knownContainerCapacity>=0&&knownContainerCapacity!=s.BackpackCapacity))&&now>=nextCapacityAuto) {
             pendingCapacity=s.BackpackCapacity;nextCapacityAuto=now+2000;
         }
     }
@@ -593,7 +627,7 @@ internal sealed class Engine:IDisposable {
                 UpdateBackpack(s,now);
                 if(forceScan||now>=nextScan) { forceScan=false;Scan(s,player);nextScan=clock.ElapsedMilliseconds+2000;nextUpdate=0; }
                 if(now>=nextUpdate) { resources=UpdateResources(player);nextUpdate=clock.ElapsedMilliseconds+100; }
-                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
                 lastError="";Thread.Sleep(15);
             } catch(Exception e) {
                 Latest=new Frame{Status=e.Message};if(lastError!=e.Message){Files.Log(e.ToString());lastError=e.Message;}
@@ -607,7 +641,7 @@ internal sealed class Engine:IDisposable {
     internal Frame ReadOnce() {
         Attach();Camera c=ReadCamera();V3 p=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);Scan(getSettings(),p);
         UpdateBackpack(getSettings(),0);
-        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
     }
     public void Dispose() {stop=true;if(thread!=null){thread.Join(3000);}else{if(r!=null)r.Dispose();}}
 }
