@@ -78,7 +78,7 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 2. 通过内置布局匹配 `FName` 名称池与 `GUObjectArray`。校验 `FName` 首项为 `None`，再按对象表数量选择布局。
 3. 遍历 `UWorld` / `ULevel` 的 Actor 数组，读取类名、根组件坐标与状态字段。
 4. 从 `UWESeededResourceSpatialData.ResourceData` 与 `Manifest_UFSFiles_Win64.txt` 合并世界物资目录。
-5. 用 Direct2D/GDI 叠加层绘制标记；菜单为无边框 WinForms 窗口。
+5. 用 GDI+ 绘制到 32 位 DIB，再通过 `UpdateLayeredWindow` 输出透明叠加层；菜单为无边框 WinForms 窗口。
 
 ### 读取布局
 
