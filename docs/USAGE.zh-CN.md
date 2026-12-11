@@ -33,7 +33,7 @@ v2.0：新增世界地图（F8）。读取 `UWESeededResourceSpatialData.Resourc
 
 v2.1：地图新增兴趣点与生物群系图层。`data\pois.json` 收录 108 个兴趣点（沉船 24、废弃基地 13、黑匣子 37、兴趣点 9、生物改造舱 7、外星结构 5、绽放节点 5、天使梳 4、利维坦 3、救生舱 1），字段为 `{name,category,x,y,z}`，坐标单位厘米；`data\regions.json` 收录 12 个生物群系多边形，字段为 `{name,color,points:[x0,y0,x1,y1,...]}`。地图下方改为独立横条图例，POI 10 类与资源 6 类分两行显示；缩放小于 2.4x 时只标注救生舱，其余标签做碰撞跳过。地图页顶部改为两行控件：按钮行（适应世界 / 居中玩家 / +/- / 导入地图配置）与图层行（世界种子点 / 已加载物资 / 兴趣点 / 生物群系）。
 
-“导入地图配置”读取 sn2map / MapGenie 风格的用户配置 JSON，仅使用其中的 `categoryVisible` 节点；该文件只记录分类显隐，不含坐标。映射为 `Locations::Wreck` → 沉船、`Locations::Abandoned Base` → 废弃基地、`Locations::Lifepod` → 救生舱、`Locations::Point of Interest` → 兴趣点、`Locations::Alien Structure` → 外星结构、`Communications::Blackbox` → 黑匣子；未在配置中出现的生物改造舱 / 绽放节点 / 天使梳 / 利维坦保持显示。导入后对应图例变为空心并变暗，点击图例项可单独开关。配置导入为会话级状态，重启后恢复全部显示。
+“导入地图配置”读取 sn2map / MapGenie 风格的用户配置 JSON，仅使用其中的 `categoryVisible` 节点；该文件只记录分类显隐，不含坐标，仓库内示例为 `data\sn2map-user-config.example.json`。映射为 `Locations::Wreck` → 沉船、`Locations::Abandoned Base` → 废弃基地、`Locations::Lifepod` → 救生舱、`Locations::Point of Interest` → 兴趣点、`Locations::Alien Structure` → 外星结构、`Communications::Blackbox` → 黑匣子；未在配置中出现的生物改造舱 / 绽放节点 / 天使梳 / 利维坦保持显示。导入后对应图例变为空心并变暗，点击图例项可单独开关。配置导入为会话级状态，重启后恢复全部显示。
 
 自动化入口：向工作区写入 `import-config.request`（内容为目标 JSON 的绝对路径）即可让运行中的实例导入；`ResourceESP.exe --import-config <path>` 用于离线解析并输出 `evidence\sn2map-import-cli.json`。实测导入 `sn2map-user-config-20261211-1638..json` 得到 `applied=6 hidden=lifepod,wreck,base,poi,alien,blackbox`，地图兴趣点从 108 降到 17 个可见（其余为 bio / bloom / angel / leviathan），图例前六项空心。界面见 `evidence\menu-v2.1-map.png` 与 `evidence\menu-v2.1-import-hidden.png`。
 

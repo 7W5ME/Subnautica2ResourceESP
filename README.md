@@ -115,7 +115,7 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 
 地图默认以玩家为中心，左 HUD 显示 X/Y/Z（米）与朝向，中心白色箭头为玩家，蓝线为轨迹。`适应世界` 显示全部种子点，`居中玩家` 回到当前位置；滚轮缩放、拖动平移、双击居中。地图是全貌视图，不受物资筛选页的分类 / 类型 / 物品开关影响，只由地图页的“世界种子点”“已加载物资”“兴趣点”“生物群系”四个复选框控制图层。
 
-地图页的“导入地图配置”可读取 sn2map 用户配置 JSON（仅使用 `categoryVisible`，该文件本身不含坐标）。映射关系：`Locations::Wreck` → 沉船、`Locations::Abandoned Base` → 废弃基地、`Locations::Lifepod` → 救生舱、`Locations::Point of Interest` → 兴趣点、`Locations::Alien Structure` → 外星结构、`Communications::Blackbox` → 黑匣子。导入后分类图例变为空心并变暗；点击图例任一项即可恢复或再次隐藏。配置导入为会话级状态，重启 ESP 后默认全部显示。
+地图页的“导入地图配置”可读取 sn2map 用户配置 JSON（仅使用 `categoryVisible`，该文件本身不含坐标；仓库内示例为 `data\sn2map-user-config.example.json`）。映射关系：`Locations::Wreck` → 沉船、`Locations::Abandoned Base` → 废弃基地、`Locations::Lifepod` → 救生舱、`Locations::Point of Interest` → 兴趣点、`Locations::Alien Structure` → 外星结构、`Communications::Blackbox` → 黑匣子。导入后分类图例变为空心并变暗；点击图例任一项即可恢复或再次隐藏。配置导入为会话级状态，重启 ESP 后默认全部显示。
 
 ### 地图数据来源与许可
 
@@ -142,6 +142,8 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 | `docs\USAGE.zh-CN.md` | 详细使用说明与版本记录 |
 | `data\pois.json` | 108 个兴趣点（名称 / 分类 / X / Y / Z，单位厘米）及来源声明 |
 | `data\regions.json` | 12 个生物群系多边形（名称 / 颜色 / 扁平坐标数组） |
+| `data\sn2map-user-config.example.json` | sn2map 用户配置示例（仅分类显隐，无坐标） |
+| `data\README.md` | 数据来源、字段格式与许可说明 |
 
 运行时生成（不纳入版本控制）：`settings.json`、`status.json`、`ResourceESP.log`、`evidence\`、`icons\`、`error.txt`、`*.request`。
 

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "exportedAt": "2026-12-11T08:38:07.635Z",
+  "categoryVisible": {
+    "Locations::Abandoned Base": false,
+    "Locations::Alien Structure": false,
+    "Locations::Lifepod": false,
+    "Locations::Point of Interest": false,
+    "Locations::Wreck": false,
+    "Communications::Blackbox": false
+  },
+  "groupCollapsed": {},
+  "favorites": [],
+  "favoriteVisible": {},
+  "customMarkers": [],
+  "mapSettings": {
+    "showMarkerLabels": true,
+    "labelFontSize": "md"
+  }
+}
