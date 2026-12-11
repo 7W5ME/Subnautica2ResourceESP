@@ -100,16 +100,6 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 | `SN2RecipesListViewModel` | `UnlockedRecipes` / `UnlockedBuilderActions` | 168 / 264（元素 0x10，`+0x00` 对象指针） |
 | `UWESeededResourceSpatialData` | `ResourceData` | 40（TArray；元素 0x100；元素内 ASCII 指针指向 `PersistentLevel.BP_*_C_UAID_*`） |
 
-## 世界物资目录
-
-v1.9 目录由三部分合并：
-
-- 当前存档已加载的 `BlueprintGeneratedClass`；
-- `UWESeededResourceSpatialData.ResourceData` 中的 44 个世界生成类（原始 45，过滤 `WaterSlugWorldPopProxy`）；
-- 游戏安装目录 `Manifest_UFSFiles_Win64.txt` 中资源 / 植物路径下的 `BP_*` 资产，接受 145 类。
-
-当前构建：`catalog=198`（矿物与金属 59、植物 114、生物材料 16、其他 6、科技 3）。目录解析跳过 `Deprecated`、`Base`、`Parent`、`Proxy`、`Spawner`、`ScanFilterTagged`、`Destructible` 等非世界 Actor。
-
 ## 文件说明
 
 | 路径 | 说明 |
@@ -148,7 +138,6 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 - v1.6：`BP_WorldSupplyLocker_C` / `_Blighted_C` 显示为“野生储存箱子”，读取 `UWEInventoryStorage` 物品真值表过滤空箱。
 - v1.7：科技分类按已解锁蓝图过滤，蓝图签名去掉 `DA/BP/ScanData/Recipe/Fragment/...` 结构词后比对。
 - v1.8：物资筛选改为世界目录，不再只列当前加载区域；接入 seeded 数据与 manifest。
-- v1.9：manifest 接受类 85 → 145，目录 139 → 198；补齐 SparsePlains、AnemoneHills、CoralGarden、JellyPlateaus、OvergrownRuins、Tendril、Clamthulu 等区域植物与矿物。
 
 更完整的界面说明、筛选逻辑与实测记录见 [`docs/USAGE.zh-CN.md`](docs/USAGE.zh-CN.md)。
 
