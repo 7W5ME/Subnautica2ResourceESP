@@ -1,0 +1,167 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Windows.Forms;
+using System.Collections.Generic;
+using System.Threading;
+
+namespace SN2ESP {
+internal sealed class HotkeyWindow:NativeWindow,IDisposable {
+    internal event Action<int,string> Pressed;
+    internal HotkeyWindow(){CreateHandle(new CreateParams{Caption="SN2ESP hotkeys"});}
+    Func<bool> active;Native.KeyboardCallback keyboardCallback;IntPtr hook;Thread pollThread;volatile bool stopping;
+    readonly HashSet<uint> held=new HashSet<uint>();
+    static int Map(uint key){return key==0x2d||key==0x24||key==0x78||key==0x75?1:key==0x79?2:key==0x76?3:0;}
+    internal void Start(Func<bool> inputActive){
+        active=inputActive;keyboardCallback=Keyboard;
+        hook=Native.SetWindowsHookExW(13,keyboardCallback,Native.GetModuleHandleW(null),0);
+        Files.Log("keyboard-hook="+(hook!=IntPtr.Zero)+" error="+System.Runtime.InteropServices.Marshal.GetLastWin32Error());
+        pollThread=new Thread(Poll){IsBackground=true,Name="SN2 hotkey listener"};pollThread.Start();
+    }
+    IntPtr Keyboard(int code,IntPtr message,IntPtr data){
+        if(code>=0){Native.KEYBOARD k=(Native.KEYBOARD)System.Runtime.InteropServices.Marshal.PtrToStructure(data,typeof(Native.KEYBOARD));int id=Map(k.Key);int msg=message.ToInt32();
+            if(id!=0){bool down=msg==0x100||msg==0x104,up=msg==0x101||msg==0x105;
+                if(up)held.Remove(k.Key);
+                if(down&&active()&&held.Add(k.Key)){Native.PostMessageW(Handle,0x8001,new IntPtr(id),new IntPtr(1));}
+                if((down||up)&&active())return new IntPtr(1);
+            }
+        }return Native.CallNextHookEx(hook,code,message,data);
+    }
+    void Poll(){
+        uint[] keys={0x2d,0x24,0x78,0x75,0x76,0x79};bool[] previous=new bool[keys.Length];
+        while(!stopping){for(int i=0;i<keys.Length;i++){bool down=(Native.GetAsyncKeyState((int)keys[i])&0x8000)!=0;if(down&&!previous[i]&&active())Native.PostMessageW(Handle,0x8001,new IntPtr(Map(keys[i])),new IntPtr(2));previous[i]=down;}Thread.Sleep(12);}
+    }
+    internal bool Register(int id,uint key){return Native.RegisterHotKey(Handle,id,0x4000,key);}
+    protected override void WndProc(ref Message m){if((m.Msg==0x312||m.Msg==0x8001)&&Pressed!=null){int id=m.WParam.ToInt32();if(m.Msg==0x312){if(id==2||id==4||id==5)id=1;else if(id==6)id=2;}Pressed(id,m.Msg==0x312?"registered":m.LParam.ToInt32()==1?"hook":"poll");}base.WndProc(ref m);}
+    public void Dispose(){stopping=true;if(pollThread!=null)pollThread.Join(200);if(hook!=IntPtr.Zero)Native.UnhookWindowsHookEx(hook);for(int i=1;i<=6;i++)Native.UnregisterHotKey(Handle,i);DestroyHandle();}
+}
+internal sealed class App:ApplicationContext {
+    volatile Settings settings;
+    readonly Engine engine;
+    readonly Overlay overlay;
+    readonly Menu menu;
+    readonly NotifyIcon tray;
+    readonly HotkeyWindow hotkeys;
+    readonly System.Windows.Forms.Timer timer;
+    DateTime nextEvidence=DateTime.MinValue;
+    bool exiting;int verifying;
+    readonly Dictionary<int,DateTime> lastKey=new Dictionary<int,DateTime>();
+    internal App(bool verifyKeyboard){
+        settings=Files.Load();engine=new Engine(delegate{return settings;});overlay=new Overlay();menu=new Menu(engine,settings);
+        menu.Applied+=delegate(Settings s){settings=s;};menu.RescanRequested+=engine.Rescan;menu.QuitRequested+=Quit;
+        tray=new NotifyIcon{Icon=SystemIcons.Information,Text="Subnautica 2 · 物资 ESP",Visible=true};
+        ContextMenuStrip context=new ContextMenuStrip();context.Items.Add("打开物资菜单",null,delegate{menu.ShowMenu();});context.Items.Add("开关物资显示",null,delegate{menu.ToggleEnabled();});context.Items.Add("退出",null,delegate{Quit();});tray.ContextMenuStrip=context;tray.DoubleClick+=delegate{menu.ShowMenu();};
+        hotkeys=new HotkeyWindow();hotkeys.Pressed+=Key;
+        uint[] keys={0x2d,0x75,0x76,0x78,0x24,0x79};for(int i=0;i<keys.Length;i++)if(!hotkeys.Register(i+1,keys[i]))Files.Log("registered hotkey unavailable="+(i+1));
+        hotkeys.Start(delegate{uint foregroundPid;Native.GetWindowThreadProcessId(Native.GetForegroundWindow(),out foregroundPid);return foregroundPid==(uint)engine.Latest.Pid||foregroundPid==Native.GetCurrentProcessId();});
+        timer=new System.Windows.Forms.Timer{Interval=33};timer.Tick+=Tick;timer.Start();engine.Start();
+        menu.ShowMenu();Files.Log("UI started v1.9; CL142521 layout profiles; world resource catalog; opened-crate filter; empty-locker filter; unlocked-blueprint tech filter; grouped category/type/item filters; Insert/F6/F9/Home=menu F10=toggle F7=rescan; input-integrity="+Native.Integrity((int)Native.GetCurrentProcessId()).ToString("X"));
+        if(verifyKeyboard)StartKeyboardVerification();
+    }
+    void StartKeyboardVerification(){if(Interlocked.CompareExchange(ref verifying,1,0)!=0)return;Thread qa=new Thread(VerifyKeyboard){IsBackground=true,Name="SN2 keyboard verification"};qa.Start();}
+    void VerifyKeyboard(){
+        try{
+            for(int i=0;i<100&&engine.Latest.Pid==0&&!exiting;i++)Thread.Sleep(100);
+            Thread.Sleep(600);List<object> checks=new List<object>();bool passed=true;
+            menu.Invoke((Action)delegate{menu.Hide();menu.FocusGame();});
+            bool ready=false;for(int i=0;i<600&&!exiting;i++){uint fg;Native.GetWindowThreadProcessId(Native.GetForegroundWindow(),out fg);if(fg==(uint)engine.Latest.Pid){ready=true;break;}Thread.Sleep(100);}
+            if(!ready){Files.Log("keyboard verification waiting ended: game was not foreground; no test keys sent");return;}
+            byte[] keys={0x2d,0x75,0x78,0x24};string[] names={"Insert","F6","F9","Home"};
+            for(int i=0;i<keys.Length;i++){
+                menu.Invoke((Action)delegate{menu.Hide();menu.FocusGame();});Thread.Sleep(400);
+                uint foreground;Native.GetWindowThreadProcessId(Native.GetForegroundWindow(),out foreground);bool game=foreground==(uint)engine.Latest.Pid;
+                InjectKey(keys[i]);Thread.Sleep(450);
+                bool opened=(bool)menu.Invoke((Func<bool>)delegate{return menu.Visible;});bool focused=Native.GetForegroundWindow()==menu.Handle;
+                InjectKey(keys[i]);Thread.Sleep(450);bool closed=(bool)menu.Invoke((Func<bool>)delegate{return !menu.Visible;});
+                checks.Add(new{key=names[i],game_was_foreground=game,opened=opened,focused=focused,closed=closed});passed&=game&&opened&&focused&&closed;
+            }
+            bool before=settings.Enabled;InjectKey(0x79);Thread.Sleep(450);bool changed=settings.Enabled!=before;InjectKey(0x79);Thread.Sleep(450);bool restored=settings.Enabled==before;passed&=changed&&restored;
+            checks.Add(new{key="F10",toggled=changed,restored=restored});
+            menu.Invoke((Action)delegate{Files.WriteJson("evidence/keyboard-verification.json",new{passed=passed,checks=checks,method="actual keyboard events from elevated helper while game owns foreground"});Files.Log("keyboard real-input verification="+passed);});
+        }catch(Exception e){Files.Log("keyboard verification: "+e.ToString());}finally{Interlocked.Exchange(ref verifying,0);}
+    }
+    static void InjectKey(byte key){uint ext=key==0x2d||key==0x24?1U:0U;byte scan=(byte)Native.MapVirtualKeyW(key,0);Native.keybd_event(key,scan,ext,UIntPtr.Zero);Thread.Sleep(80);Native.keybd_event(key,scan,ext|2,UIntPtr.Zero);}
+    void Key(int id,string source){
+        DateTime now=DateTime.UtcNow,previous;
+        if(lastKey.TryGetValue(id,out previous)&&(now-previous).TotalMilliseconds<280)return;lastKey[id]=now;
+        Files.Log("key "+id+" source="+source+" menu-visible-before="+menu.Visible);
+        if(id==1){if(menu.Visible){menu.Hide();menu.FocusGame();}else menu.ShowMenu();}else if(id==2)menu.ToggleEnabled();else if(id==3)engine.Rescan();
+    }
+    void Tick(object sender,EventArgs e){
+        if(exiting)return;
+        try{
+            Frame f=engine.Latest;IntPtr foreground=Native.GetForegroundWindow();uint fgPid;Native.GetWindowThreadProcessId(foreground,out fgPid);
+            bool gameActive=f.Pid!=0&&fgPid==f.Pid;
+            Rectangle bounds=Native.GameBounds(f.Window);
+            if((gameActive||menu.ContainsFocus)&&f.Camera!=null&&(DateTime.UtcNow-f.Time).TotalSeconds<1.5)overlay.Render(bounds,f,settings,menu.Visible?menu.Bounds:Rectangle.Empty);else overlay.Hide();
+            timer.Interval=settings.RefreshMs;
+            if(DateTime.UtcNow>=nextEvidence){nextEvidence=DateTime.UtcNow.AddSeconds(2);Files.WriteJson("status.json",new{time=DateTimeOffset.Now.ToString("o"),version="1.9",pid=f.Pid,connected=f.Camera!=null,status=f.Status,resources=f.Resources.Length,actors=f.Actors,levels=f.Levels,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,drawn=overlay.Painter.Visible,eligible=overlay.Painter.Eligible,game_active=gameActive,enabled=settings.Enabled,shape=settings.Shape,distance=settings.MaxDistance,menu_visible=menu.Visible,input_integrity=Native.Integrity((int)Native.GetCurrentProcessId()),game_integrity=Native.Integrity(f.Pid)});}
+            string open=Files.PathOf("menu.request");if(File.Exists(open)){File.Delete(open);menu.ShowMenu();}
+            string filterTest=Files.PathOf("verify-filters.request");if(File.Exists(filterTest)&&f.Resources.Length>0){File.Delete(filterTest);menu.VerifyFilters();}
+            string capture=Files.PathOf("capture.request");if(File.Exists(capture)){File.Delete(capture);Capture(f);}
+            string verify=Files.PathOf("verify-keyboard.request");if(File.Exists(verify)){File.Delete(verify);StartKeyboardVerification();}
+            string quit=Files.PathOf("quit.request");if(File.Exists(quit)){File.Delete(quit);Quit();}
+        }catch(Exception error){Files.Log("UI tick: "+error.Message);overlay.Hide();}
+    }
+    void Capture(Frame f){
+        Rectangle b=Native.GameBounds(f.Window);if(b.IsEmpty)return;
+        using(Bitmap im=new Bitmap(b.Width,b.Height)){using(Graphics g=Graphics.FromImage(im))g.CopyFromScreen(b.Location,Point.Empty,b.Size);im.Save(Files.PathOf("evidence/live-desktop.png"),ImageFormat.Png);}
+        using(Bitmap im=new Bitmap(b.Width,b.Height,PixelFormat.Format32bppPArgb))using(Graphics g=Graphics.FromImage(im))using(Painter painter=new Painter()){g.Clear(Color.Transparent);painter.Draw(g,b.Width,b.Height,f,settings,true);im.Save(Files.PathOf("evidence/live-markers.png"),ImageFormat.Png);}
+        Files.Log("capture saved");
+    }
+    void Quit(){if(exiting)return;exiting=true;timer.Stop();overlay.Hide();menu.Hide();tray.Visible=false;ExitThread();}
+    protected override void ExitThreadCore(){timer.Dispose();hotkeys.Dispose();tray.Dispose();menu.Dispose();overlay.Dispose();engine.Dispose();base.ExitThreadCore();}
+}
+internal static class Program {
+    static void Assert(bool cond,string message){if(!cond)throw new Exception(message);}
+    [STAThread] static int Main(string[] args){
+        // The executable directory is the project root; every write stays inside it.
+        string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        Directory.SetCurrentDirectory(root);
+        Directory.CreateDirectory(Files.PathOf("evidence"));Directory.CreateDirectory(Files.PathOf("icons"));
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException+=delegate(object sender,ThreadExceptionEventArgs e){Files.Log(e.Exception.ToString());};
+        try{
+            try{Native.SetThreadDpiAwarenessContext(new IntPtr(-4));}catch{Native.SetProcessDPIAware();}
+            int pidIndex=Array.IndexOf(args,"--pid");if(pidIndex>=0&&pidIndex+1<args.Length)Engine.TargetPid=int.Parse(args[pidIndex+1]);
+            if(args.Contains("--self-test")){SelfTest();return 0;}
+            if(args.Contains("--diagnose")){Diagnose();return 0;}
+            using(Mutex mutex=new Mutex(false,"Local\\DSHG.Subnautica2.ResourceESP.v1")){
+                if(!mutex.WaitOne(0,false)){File.WriteAllText(Files.PathOf("menu.request"),"open");return 0;}
+                try{Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);using(App app=new App(args.Contains("--verify-keyboard")))Application.Run(app);}finally{mutex.ReleaseMutex();}
+            }return 0;
+        }catch(Exception e){Files.Log(e.ToString());File.WriteAllText(Files.PathOf("error.txt"),e.ToString());if(!args.Any())MessageBox.Show(e.Message,"物资 ESP",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
+    }
+    static void SelfTest(){
+        FilterChecks.Run();
+        Camera c=new Camera{Position=new V3(0,0,0),Pitch=0,Yaw=0,Roll=0,Fov=90};PointF p;double d;
+        Assert(c.Project(new V3(100,0,0),1920,1080,out p,out d)&&Math.Abs(p.X-960)<.01&&Math.Abs(p.Y-540)<.01,"projection center");
+        Assert(c.Project(new V3(100,50,0),1920,1080,out p,out d)&&p.X>960,"right direction");
+        Assert(c.Project(new V3(100,0,50),1920,1080,out p,out d)&&p.Y<540,"up direction");
+        Assert(!c.Project(new V3(-100,0,0),1920,1080,out p,out d),"behind camera");
+        c.Yaw=90;Assert(c.Project(new V3(0,100,0),1920,1080,out p,out d)&&Math.Abs(p.X-960)<.01,"yaw rotation");
+        Assert(Catalog.Label("BP_WorldPopSpawnedCopper_C")=="铜","resource label");
+        BoolField hidden=new BoolField{Offset=0x60,Mask=0x80},gathered=new BoolField{Offset=0x309,Mask=1};
+        Assert(hidden.IsSet(0xe2)&&!hidden.IsSet(0x62),"packed actor hidden flag");Assert(gathered.IsSet(1)&&!gathered.IsSet(0),"gathered state");
+        Settings s=new Settings();s.Rules.Add(new Rule("Quartz,铜","目标","#00FFFF"));Resource a=new Resource{ClassName="BP_WorldPopSpawnedCopper_C",Label="铜"};Assert(Catalog.MatchingRule(a,s)!=null,"custom keyword OR");
+        s.MarkerSize=999;s.Clamp();Assert(s.MarkerSize==64,"settings clamp");
+        using(Bitmap image=new Bitmap(640,130,PixelFormat.Format32bppPArgb))using(Graphics g=Graphics.FromImage(image)){
+            g.Clear(Color.FromArgb(15,29,39));string[] shapes={"点","菱形","图标"};string[] cats={"metal","mineral","plant","tech","organic"};
+            for(int si=0;si<3;si++)for(int ci=0;ci<5;ci++)Painter.DrawMarker(g,new PointF(40+ci*120,22+si*40),shapes[si],si==2?22:14,Catalog.ColorFor(cats[ci]),cats[ci],null);
+            image.Save(Files.PathOf("evidence/shapes.png"),ImageFormat.Png);
+        }
+        Files.WriteJson("evidence/self-test.json",new{passed=true,checks=new[]{"projection center","right/up axes","behind-camera clipping","yaw rotation","Chinese label mapping","keyword OR matching","settings clamp","three shapes / five icons rendering","packed actor hidden flag","gathered state"}});
+    }
+    static void Diagnose(){
+        Settings s=Files.Load();using(Engine engine=new Engine(delegate{return s;})){
+            Frame f=engine.ReadOnce();Rectangle b=Native.GameBounds(f.Window);if(b.IsEmpty)b=new Rectangle(0,0,1920,1080);
+            int projected=0;foreach(Resource a in f.Resources){PointF p;double d;if(f.Camera.Project(a.Position,b.Width,b.Height,out p,out d)&&a.Distance<=s.MaxDistance)projected++;}
+        Files.WriteJson("evidence/diagnostic.json",new{pid=f.Pid,status=f.Status,actors=f.Actors,levels=f.Levels,resources=f.Resources.Length,scan_ms=f.ScanMs,catalog=engine.CatalogClasses.Length,catalog_seeded=engine.CatalogSeeded,catalog_manifest=engine.CatalogManifest,catalog_classes=engine.CatalogClasses,catalog_entries=engine.CatalogClasses.Select(cls=>new{cls=cls,label=Catalog.Label(cls),category=Catalog.Category(cls),form=Catalog.Form(cls)}).ToArray(),filtered_gathered=f.FilteredGathered,filtered_hidden=f.FilteredHidden,filtered_opened=f.FilteredOpened,filtered_empty=f.FilteredEmpty,filtered_unlocked=f.FilteredUnlocked,unlocked_blueprints=f.UnlockedBlueprints,tech=engine.TechTrace,projected_within_range=projected,crates=f.Resources.Where(a=>a.ClassName.IndexOf("SupplyCrate",StringComparison.OrdinalIgnoreCase)>=0||a.ClassName.IndexOf("WorldSupplyLocker",StringComparison.OrdinalIgnoreCase)>=0).Select(a=>new{actor="0x"+a.Actor.ToString("x"),cls=a.ClassName,label=a.Label}).ToArray(),camera=new{position=f.Camera.Position,pitch=f.Camera.Pitch,yaw=f.Camera.Yaw,roll=f.Camera.Roll,fov=f.Camera.Fov},player=f.Player,classes=f.Resources.GroupBy(a=>a.ClassName).Select(g=>new{cls=g.Key,label=g.First().Label,category=g.First().Category,count=g.Count(),nearest=g.Min(a=>a.Distance)}).OrderBy(g=>g.nearest).ToArray()});
+            foreach(string shape in new[]{"点","菱形","图标"})using(Bitmap im=new Bitmap(b.Width,b.Height,PixelFormat.Format32bppPArgb))using(Graphics g=Graphics.FromImage(im))using(Painter painter=new Painter()){g.Clear(Color.Transparent);Settings copy=s.Clone();copy.Shape=shape;painter.Draw(g,b.Width,b.Height,f,copy,true);im.Save(Files.PathOf("evidence/diagnostic-"+(shape=="点"?"dot":shape=="菱形"?"diamond":"icon")+".png"),ImageFormat.Png);}
+        }
+    }
+}
+}
+

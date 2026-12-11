@@ -1,0 +1,31 @@
+# Build output
+ResourceESP.exe
+*.exe
+*.pdb
+*.obj
+
+# Runtime state and local configuration
+settings.json
+settings.json.*
+status.json
+status.json.*
+ResourceESP.log
+error.txt
+*.request
+evidence/
+icons/
+
+# Python
+__pycache__/
+*.pyc
+
+# IDE / editor
+.vs/
+.idea/
+*.user
+*.suo
+
+# OS
+Thumbs.db
+Desktop.ini
+*.tmp

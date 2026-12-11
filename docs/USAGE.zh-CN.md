@@ -1,0 +1,138 @@
+# Subnautica 2 自定义物资 ESP
+
+> 本文保留开发过程中的界面与验证记录。文中引用的 `evidence\` 截图与 JSON 为本地测试产物，未随开源仓库发布；运行方式、按键与偏移表仍适用于当前版本。
+
+双击 `启动物资ESP.cmd`，在 Windows 管理员确认中点“是”。启动器先退出旧实例，再启动新版，保留原有设置。游戏在局内时自动连接，菜单初次启动自动打开。
+
+| 按键 | 作用 |
+| --- | --- |
+| Insert / F6 / F9 / Home | 打开 / 收起菜单 |
+| F10 | 开关物资标记 |
+| F7 | 立即重新扫描 |
+
+屏幕右下角托盘图标也能打开菜单或退出。收起菜单后回到游戏继续操作；关闭菜单窗口只会收起菜单，退出程序请点击“退出 ESP”。
+
+v1.4：`SupplyCrate` 在独立物品列表和画面标记中统一显示为“野生箱子”（位于“其他”分类）。按箱子的 `CrateHasBeenOpened` 开启状态过滤，开过即隐藏，即使箱内仍有物品。首次扫描与每 100 毫秒状态更新均执行此检查，重新启动后仍按存档的开启状态处理。验证结果见 `evidence\crate-verification.json`。
+
+v1.5：适配游戏更新 `0.2.0.2-142521`（原 `0.2.0.1-141370` 仍可用）。界面改为左侧竖向导航（显示设置 / 物资筛选 / 自定义规则），深色半透明、蓝色选中项、无系统边框，可按住标题栏或侧栏拖动窗口。读取配置改为多套布局自动匹配：先校验 `FName` 首项为 `None`，再校验对象表数量，命中 `CL142521`（名称池 `0xC43EE00` / 对象表 `0xC50D250`）或 `CL141370`（`0xC445E00` / `0xC514250`）；两版仅这两处 RVA 变化，其余字段偏移不变。诊断见 `evidence\version-probe.json`、`evidence\diagnostic.json`，界面见 `evidence\menu-v1.5.png`。
+
+v1.6：`BP_WorldSupplyLocker_C` 与 `BP_WorldSupplyLocker_Blighted_C` 的显示名统一改为“野生储存箱子”（分类“其他”）；箱内没有物品的箱子直接过滤，不出现在列表和画面标记中。判空读取 `UWEInventoryStorage` 实例的物品真值表——是 `+0x410` 的 TArray，不是 `+0x2F0` 的 `StorageContainers`（后者是噪声字段）。物品元素 0x40 字节：`+0x00..0x0B` 为 persistent guid，`+0x0C` 为 InventoryId，`+0x20` 为 ItemType 对象指针，`+0x28` 为数量。箱子的 `Inventory` 字段在 `+0x2F0`（752），其 `InventoryId` 在 `+0x128`（296）。程序在启动、首次扫描和每 30 秒重发现 3 个 storage 数组，按 InventoryId 汇总“有条目”集合；扫描时按“箱子 → InventoryId → 集合命中”过滤，集合不可用时回退 `StartupItems` 计数。空箱计入 `filtered_empty`，100 毫秒状态更新与 2 秒重扫共用同一次 `Collectible` 检查，不会绕过。另修 `IsResource`：原先 `StaticMeshActor` 排除项会把 Locker 先毙掉，现对 `WorldSupplyLocker` 单独放行。
+
+实测对照：`evidence\storarray2.json` 中 id=2 的箱子在物品表 0 条（空箱，actor `0x20BD0476A60`），id=3/6/7/4/16 有条目；`evidence\lockerflags.json` 记录 7 个 Locker 的开启/采集/隐藏位；`evidence\diagnostic.json` 输出 `resources=867`、`filtered_empty=1`，`BP_WorldSupplyLocker_C` 3 个（label=野生储存箱子，最近 125.5 米）、`BP_WorldSupplyLocker_Blighted_C` 2 个（188.2 米）；运行态 `status.json` 后续扫到 `filtered_empty=2`、`filtered_opened=5`。界面见 `evidence\menu-v1.6-list.png`，可见两条“野生储存箱子 · 3 个 / 2 个”。
+
+v1.7：科技分类按“已解锁蓝图”过滤。`tech` 类实体先经 `UWEAssetData` 组件解析出对应的 `UWEScanData`（`UWEAssetData` 字段 → 组件 `AssetUserData` 数组首元素 `UWEAssetUserData` → `DataAssets` 数组中的 `UWEScanData`），再从 `SN2RecipesListViewModel` 读取 `UnlockedRecipes`（TArray<TSoftObjectPtr>，元素 0x10 字节，`+0x00` 为对象指针）与 `UnlockedBuilderActions`，用“蓝图签名”比对：把资产名按驼峰/下划线切词，去掉 `DA/BP/ScanData/Recipe/ConstructData/Fragment/Tools/Scan/Data…` 这类结构词与容器词，再按原顺序拼接——`DA_BioBedRecipe` 与 `BP_BiobedFragmentA_Scan_C` 都得到 `biobed`，`DA_Tools_Flashlight_ScanData` 得到 `flashlight`，`BP_Tadpole_Fragment_01_C` 得到 `tadpole`。命中即判定该科技目标对应蓝图已拥有，扫描时隐藏并计入 `filtered_unlocked`；未命中（含 `salvage`、`crushdepthupgrade` 这类更具体的升级名）一律保留，避免误藏仍需要的碎片。解锁集合每 10 秒刷新一次，启动时立即读取；`status.json` 增加 `filtered_unlocked` 与 `unlocked_blueprints`，`--diagnose` 增加逐条 `tech` 判定（`实体 | ScanData | 已解锁→隐藏/未解锁→显示`）。
+
+实测对照：当前存档 `unlocked_blueprints=73`（54 条已解锁配方 + 建造项签名去重），`BP_BiobedFragmentA_Scan_C | DA_BasePiece_BioBed_ScanData | 已解锁→隐藏`，`filtered_unlocked=2`，科技分类在列表中清空；Tadpole 碎片因 `DA_TadpoleRecipe` 未解锁仍显示。自检覆盖 `bio`/`bed` 驼峰合并、`salvage` 与 `crushdepthupgrade` 不误藏，见 `evidence\filter-regression.json`。
+
+v1.8：物资筛选改为“世界目录”，不再只列当前加载区域的物品。目录由三部分合并：当前存档已加载的 `BlueprintGeneratedClass`、`UWESeededResourceSpatialData.ResourceData`（`+40`，16057 条，元素步进 `0x100`，元素内 ASCII 指针为 `PersistentLevel.BP_*_C_UAID_*`）提取的 44 个可用世界生成类（原始 45，过滤 1 个 `WaterSlugWorldPopProxy`）、以及游戏安装目录 `Manifest_UFSFiles_Win64.txt` 中资源/植物路径下的 `BP_*` 资产（本次新增 85 类）。当前构建启动日志 `world catalog=139 seeded=44 manifest=85`：矿物与金属 56 类、植物 62 类、生物材料 12 类、其他 6 类、科技 3 类。未进入的区域在树中显示“未加载”，仍可提前勾选；进入区域后自动变为本地数量和最近距离。目录解析跳过 `Deprecated`、`Base`、`Parent`、`Proxy`、`Spawner`、`ScanFilterTagged`、`Destructible` 等非世界 Actor。验证见 `evidence\diagnostic.json` 的 `catalog` / `catalog_seeded` / `catalog_manifest` / `catalog_entries`，界面见 `evidence\menu-v1.8-resources.png` 与 `evidence\menu-v1.8-plants.png`。
+
+v1.9：继续补全世界目录，manifest 接受类从 85 扩到 145，目录 139→198 类：矿物与金属 59 类（金属 23 + 矿物 36）、植物 114 类、生物材料 16 类、其他 6 类、科技 3 类。新增覆盖 SparsePlains 的成年/幼年琥珀眼海带、琥珀眼海带核心、肚形球茎、梨果植物、高海带、壁灯草、多刺河豚管、洞穴南瓜荚；AnemoneHills 的海葵塔、枯死海葵、独株海葵；CoralGarden 的珊瑚薄片、珊瑚甜甜圈堆、珊瑚生长簇；JellyPlateaus 的巨型水母钟；GreenshinePillar 果实；OvergrownRuins 的巫手植物；Blueprints/Blight 的天使梳；Tendril 的温和/强韧藤蔓；AcidSac 的酸囊喷发/新生酸囊；IgnisCoil 的灼热线圈；Clamthulu 的蛤蜊再生锂矿/焦油石墨烯与蛤蜊珍珠矿。同时修掉列表残留：已知类若既不在当前世界目录、也不在当前加载集合中会被移除，旧版本遗留的锭、碎片和原生类不再显示。验证：`status.json` 为 `version=1.9, catalog=198, catalog_seeded=44, catalog_manifest=145`；`evidence\filter-regression.json` `passed=true`（35 项）；`evidence\filter-ui-verification.json` `passed=true`（8 项，`classes=203` = 198 目录 + 5 个当前加载的额外类）；界面见 `evidence\menu-v1.9-resources.png`。
+
+| 对象 | 字段 | 偏移 |
+| --- | --- | --- |
+| `BP_WorldSupplyLocker_C` | `StartupItems` / `Inventory` / `SaveComponent` / `bStartupItemsHaveBeenAdded` | 728 / 752 / 760 / 768 |
+| `UWEInventoryComponent` | `InventoryId` / `MaxItems` | 296 / 308 |
+| `UWEInventoryStorage` | `StorageContainers`（噪声）/ 物品真值表 | 752 / `0x410` |
+| 物品表元素（0x40） | InventoryId / ItemType / 数量 / flags | +0x0C / +0x20 / +0x28 / +0x2C |
+| `BP_*` 科技实体 | `UWEAssetData` 组件 | 760（按类名解析） |
+| `UWEAssetDataComponent` | `AssetUserData`（TArray） | 128 |
+| `UWEAssetUserData` | `DataAssets`（TArray，元素为 `UWEScanData`） | 40 |
+| `SN2RecipesListViewModel` | `UnlockedRecipes` / `UnlockedBuilderActions` | 168 / 264（元素 0x10，`+0x00` 对象指针） |
+| `UWESeededResourceSpatialData` | `ResourceData` | 40（TArray；元素 0x100；元素内 ASCII 指针指向 `PersistentLevel.BP_*_C_UAID_*`） |
+
+## 显示设置
+
+- 三种形状：点、菱形、图标。图标模式内置金属、矿物、植物、科技、生物材料的分类图形。
+- 显示距离 5–2000 米；标记大小 3–64；文字大小 8–24；不透明度 20–100%。
+- 最多标记数 1–500；刷新间隔 16–100 毫秒。
+- 可分别开关名称、距离、减少重叠、左上角状态提示。
+- 默认启用金属、矿物、科技；植物、生物材料、其他按需开启。设置自动保存。
+
+## 物资筛选
+
+分类采用三级开关：分类总开关 → 类型 → 独立物品。
+
+- “矿物与金属”是统一总开关，下面按“小矿 / 散落物”“中矿 / 资源节点”“大矿脉 / 矿床”组织。金、铜、钛、石英各自作为类型中的单项开关，而非独立顶级列表。
+- 植物、科技、生物材料、其他各有总开关和独立物品开关。
+- 上级关闭时全部下级隐藏，即使存在匹配的自定义规则。下级勾选会保留，再次打开上级时恢复。
+- 自然散矿、已掉落物、中矿、大矿脉按具体 Actor 类分别控制；例如关闭铜中矿仍可保留铜散矿及铜大矿脉。
+- 名称和当前数量来自当前区域；整个世界目录中未进入区域显示“未加载”，仍可提前勾选。空白类型显示“当前尚未发现物品”。
+- 搜索支持物品名称、类型、分类和英文类名。“全选搜索物品”“取消搜索物品”只修改搜索结果的独立物品选择，分类和类型开关保持当前状态。
+- 双击独立物品可新增对应的样式规则。设置自动保存；显示设置页与筛选页的总开关同步。
+
+中矿按 `ResourceNode`、大矿脉按 `ResourceDeposit` 类识别，其余矿物物品归入小矿 / 散落物。此分类依据游戏运行时类型，并非测量外观尺寸。
+
+## 自定义规则
+
+1. 进入“自定义规则”，点击“添加规则”，或使用已经准备好的矿物预设。
+2. 关键词可写 `Copper`、`Quartz`、`Titanium`，也可填中文名。多个关键词用英文/中文逗号或分号分隔，匹配任意一项即可。
+3. 可单独设置显示名称、形状、颜色、距离。形状“跟随全局”、距离 `0` 表示使用全局设置。单项距离仍受全局最大距离约束。
+4. 颜色支持 `#RRGGBB`，也可点“选择颜色”。
+5. 选中规则后点击“导入 PNG 图标”，选择 PNG/JPEG/BMP 文件。程序将图片等比缩放到 96×96，保存副本到工作区 `icons` 文件夹，并为该规则启用图标形状。透明背景 PNG 效果最佳。
+6. 点击“保存规则”。规则按从上到下的顺序匹配，首个启用且命中的规则优先。规则仅调整样式及距离，分类、类型、单项物品开关均优先于规则。
+
+只想显示自选物资时：打开相应分类和类型，点击“取消搜索物品”，再勾选需要的具体条目。后来发现的新条目默认勾选，并受上级分类和类型开关控制。
+
+## 当前版本与数据范围
+
+- 已验证游戏版本：`0.2.0.2-142521`，Unreal Engine 5.7（另保留 `0.2.0.1-141370` 布局）。
+- 启动器 `Subnautica2.exe` SHA-256：`464059FBA2A71A20F694FD699E6002D3BC63648046E057F2C9E531843DA375BF`。
+- 游戏主进程 `Subnautica2-Win64-Shipping.exe` SHA-256：`5EDE90F7161734C41E56F6712FC694C7F676D6D5254DFD178DCCC14EDCECDC10`。
+- 世界目录从游戏安装根目录 `Manifest_UFSFiles_Win64.txt` 读取（进程路径向上查找，最多 6 层）；例如 `<SteamLibrary>\steamapps\common\Subnautica2\Manifest_UFSFiles_Win64.txt`。
+- v1.5 起内置多套名称表 / 对象表布局，启动时按 `FName` 首项 `None` 与对象表数量自动匹配（当前 `CL142521`：名称池 RVA `0xC43EE00`、对象表 RVA `0xC50D250`；`CL141370` 为 `0xC445E00` / `0xC514250`）。两版偏移均下移 `0x7000`，其余字段偏移未变。都不匹配时状态栏提示“需更新读取配置”。
+- 读取当前存档已加载区块中的 Actor；列表目录同时合并 `UWESeededResourceSpatialData` 世界生成表与 `Manifest_UFSFiles_Win64.txt` 资源/植物清单，尚未加载的远方物资仍显示“未加载”。2000 米是菜单允许的距离上限，实际覆盖由游戏加载范围决定。
+- 使用屏幕透明叠加窗口，切换到其他应用时自动隐藏标记。独占全屏若无法显示，可在游戏中使用无边框窗口。
+- 资源列表约每 2 秒刷新，相机约每 15 毫秒读取，资源状态每 100 毫秒读取。已采集、隐藏、正在销毁的对象均移除标记，即使对象仍留在世界中。布尔属性按各自位掩码读取。
+- 游戏内已有的其他菜单/模组可继续运行，本程序使用 F10 开关物资显示，避开已有 F8 按键。
+
+## 文件与启动
+
+本任务所有文件均在 `work\Subnautica2ResourceESP\`：
+
+| 文件 | 内容 |
+| --- | --- |
+| `ResourceESP.exe` | 可直接运行的 Windows x64 程序 |
+| `启动物资ESP.cmd` | 双击启动 |
+| `停止物资ESP.ps1` | 请求程序正常退出 |
+| `settings.json` | 当前设置和自定义规则 |
+| `settings.json.bak` | 上一次设置 |
+| `icons\` | 导入的图标副本 |
+| `status.json` | 最新连接和绘制状态 |
+| `ResourceESP.log` | 程序日志 |
+| `src\*.cs` | 完整源代码 |
+| `evidence\` | 构建、数学检查、局内诊断和界面验证结果 |
+
+程序从可执行文件位置确定工作区，所有输出使用工作区内的相对路径。正常启动以游戏窗口和游戏可执行文件路径识别目标。
+
+## 构建与验证
+
+在 `E:\DSH-G` 打开 PowerShell：
+
+```powershell
+Get-Location
+& .\work\Subnautica2ResourceESP\build.ps1
+& .\work\Subnautica2ResourceESP\ResourceESP.exe --self-test
+& .\work\Subnautica2ResourceESP\ResourceESP.exe --diagnose
+& .\work\scripts\sn2-probe.ps1 -TargetPid (Get-Process Subnautica2-Win64-Shipping).Id
+```
+
+构建依赖 Windows 自带 .NET Framework 4.x 编译器，运行无额外依赖。重新构建前通过菜单退出 ESP。
+
+`--self-test` 验证投影中心、左右/上下方向、背面裁剪、转向、中文名称、关键词匹配、参数范围以及三种形状的绘制。`--diagnose` 对当前存档执行一次读取，输出物资统计及三种形状的图片后退出。
+`work\scripts\sn2-probe.ps1` 只读校验名称池、对象表、角色/相机/世界字段偏移与资源坐标，输出 JSON，用于游戏更新后快速确认布局是否仍然匹配。
+
+v1.6 的改名为 `--self-test` 断言（`evidence\filter-regression.json` 末项 `WorldSupplyLocker label`），判空结果看 `--diagnose` 的 `filtered_empty` 与 `crates` 数组；两者均在 `BUILD_OK` 后通过。
+
+v1.3 绘制验证见 `evidence\filter-regression.json`，覆盖预设规则受总开关控制、矿物与金属合并、类型过滤、同材质不同类型独立开关及植物过滤。局内菜单验证见 `evidence\filter-ui-verification.json`，已通过树形开关、跨页面同步、配置保存、上级往返保留下级选择及搜索批量开关检查。历史三种形状和规则编辑检查见 `evidence\ui-verification.json`。
+
+界面消息测试只验证菜单处理逻辑。真实键盘验证另见 `evidence\keyboard-verification.json`。v1.2 已在游戏前台实际发送键盘事件，Insert、F6、F9、Home 均通过打开、取得焦点、关闭检查，F10 通过开关及恢复检查，结果 `passed: true`。
+
+根因是工作目录继承的 Low 完整性标记使可执行文件在管理员启动后仍以 Low 运行。启动器和构建脚本现对本程序文件设置 High 完整性标记。运行状态中的 `input_integrity` 和 `game_integrity` 已确认均为 `12288`（High）。此操作只涉及本任务的 `ResourceESP.exe`，原有游戏文件和系统策略保持原状。
+
+向本目录写入 `verify-keyboard.request` 可触发一次测试；程序等待游戏获得焦点后才发送测试按键。也可运行 `src\verify_keyboard.py`，它通过当前实例执行测试并检查结果。
+
+v1.1 当前存档读取已确认剔除 324 个已采集对象。旧版保留已采集 Actor 导致的幽灵矿物已由采集状态过滤处理。
+
+## 退出与移除
+
+点击“退出 ESP”，或运行 `停止物资ESP.ps1`。退出后标记消失；本次任务未改写游戏安装文件或存档。退出程序后可删除本任务目录。

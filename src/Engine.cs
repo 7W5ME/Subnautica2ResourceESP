@@ -1,0 +1,424 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Threading;
+using System.Collections.Generic;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace SN2ESP {
+internal struct BoolField {
+    internal int Offset;internal byte Mask;
+    internal bool IsSet(byte value){return Mask!=0&&(value&Mask)!=0;}
+}
+internal sealed class Reader:IDisposable {
+    internal IntPtr Handle; internal ulong Pool,Objects; internal int Count;
+    readonly Dictionary<uint,string> names=new Dictionary<uint,string>();
+    readonly Dictionary<ulong,string> classes=new Dictionary<ulong,string>();
+    readonly Dictionary<ulong,Dictionary<string,int>> properties=new Dictionary<ulong,Dictionary<string,int>>();
+    readonly Dictionary<ulong,Dictionary<string,BoolField>> boolFields=new Dictionary<ulong,Dictionary<string,BoolField>>();
+    readonly Dictionary<int,ulong> chunks=new Dictionary<int,ulong>();
+    internal Reader(int pid) { Handle=Native.OpenProcess(0x410,false,pid);if(Handle==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(); }
+    internal byte[] Read(ulong address,int size) {
+        byte[] b=new byte[size];if(address<65536 || address>0x7fffffffffffUL) return b;
+        UIntPtr got; if(!Native.ReadProcessMemory(Handle,(IntPtr)(long)address,b,(UIntPtr)size,out got) || got.ToUInt64()!=(ulong)size) Array.Clear(b,0,size);
+        return b;
+    }
+    internal ulong Q(ulong p) { return BitConverter.ToUInt64(Read(p,8),0); }
+    internal int I(ulong p) { return BitConverter.ToInt32(Read(p,4),0); }
+    internal uint U(ulong p) { return BitConverter.ToUInt32(Read(p,4),0); }
+    internal V3 Vec(ulong p) { byte[] b=Read(p,24);return new V3(BitConverter.ToDouble(b,0),BitConverter.ToDouble(b,8),BitConverter.ToDouble(b,16)); }
+    internal string NameIndex(uint idx) {
+        string text;if(names.TryGetValue(idx,out text))return text;
+        if((idx>>16)>8191)return "";
+        ulong block=Q(Pool+16+8*(idx>>16));if(block==0)return "";
+        ulong entry=block+2*(idx&65535);ushort h=BitConverter.ToUInt16(Read(entry,2),0);int len=h>>6;
+        if(len<1||len>1023)return "";
+        text=((h&1)!=0 ? Encoding.Unicode:Encoding.UTF8).GetString(Read(entry+2,len*((h&1)!=0?2:1)));
+        names[idx]=text;return text;
+    }
+    internal string Name(ulong o) { return o==0 ? "":NameIndex(U(o+0x18)); }
+    internal string ClassName(ulong cp) { string n;if(!classes.TryGetValue(cp,out n))classes[cp]=n=Name(cp);return n; }
+    internal Dictionary<string,int> Props(ulong cp) {
+        Dictionary<string,int> d;if(properties.TryGetValue(cp,out d))return d;
+        d=new Dictionary<string,int>();Dictionary<string,BoolField> bools=new Dictionary<string,BoolField>();HashSet<ulong> seen=new HashSet<ulong>();ulong c=cp;
+        while(c>65536 && seen.Add(c) && seen.Count<100) {
+            ulong f=Q(c+0x50);HashSet<ulong> fields=new HashSet<ulong>();
+            while(f>65536 && fields.Add(f) && fields.Count<2000) {
+                byte[] b=Read(f,0x48);string n=NameIndex(BitConverter.ToUInt32(b,0x20));int off=BitConverter.ToInt32(b,0x44);
+                if(n.Length>0 && off>=0 && off<0x20000 && !d.ContainsKey(n))d[n]=off;
+                if(n.Length>0&&!bools.ContainsKey(n)&&NameIndex(U(Q(f+8)))=="BoolProperty"){
+                    byte[] meta=Read(f+0x70,4);bools[n]=new BoolField{Offset=off+meta[1],Mask=meta[3]};
+                }
+                f=BitConverter.ToUInt64(b,0x18);
+            }
+            c=Q(c+0x40);
+        }
+        properties[cp]=d;boolFields[cp]=bools;return d;
+    }
+    internal int Offset(ulong cp,string name,int fallback) { int v;return Props(cp).TryGetValue(name,out v)?v:fallback; }
+    internal bool Bool(ulong obj,ulong cp,string name){Props(cp);BoolField field;return boolFields[cp].TryGetValue(name,out field)&&field.IsSet(Read(obj+(ulong)field.Offset,1)[0]);}
+    internal void ResetNames(){names.Clear();classes.Clear();properties.Clear();boolFields.Clear();}
+    internal void RefreshObjects() {
+        Count=I(Objects+0x24);if(Count<1000 || Count>5000000)throw new InvalidDataException("对象表校验失败");
+        ulong list=Q(Objects+0x10);chunks.Clear();
+        int n=(Count+65535)/65536;byte[] b=Read(list,n*8);
+        for(int i=0;i<n;i++)chunks[i]=BitConverter.ToUInt64(b,i*8);
+    }
+    internal bool Valid(ulong p,int index) {
+        ulong chunk;if(index<0||index>=Count||!chunks.TryGetValue(index>>16,out chunk))return false;
+        return Q(chunk+(ulong)(index&65535)*24+8)==p && I(p+12)==index;
+    }
+    internal IEnumerable<ulong> AllObjects() {
+        RefreshObjects();
+        foreach(KeyValuePair<int,ulong> pair in chunks) {
+            int n=Math.Min(65536,Count-pair.Key*65536);byte[] b=Read(pair.Value,n*24);
+            for(int j=0;j<n;j++) { ulong p=BitConverter.ToUInt64(b,j*24+8);if(p>65536)yield return p; }
+        }
+    }
+    public void Dispose() { if(Handle!=IntPtr.Zero){Native.CloseHandle(Handle);Handle=IntPtr.Zero;} }
+}
+internal sealed class Engine:IDisposable {
+    internal static int TargetPid;
+    readonly Func<Settings> getSettings;
+    volatile bool stop,forceScan;
+    internal volatile Frame Latest=new Frame();
+    Thread thread;Reader r;int pid;IntPtr gameWindow;
+    ulong pc,pawn,cam,world;
+    int pcIndex,pcCamera=0x390,pcPawn=0x318,rootOffset=0x1c0,cacheOffset=0x1580,levelsOffset=0x1c8;
+    struct StorageRef { public ulong Ptr; public int Offset; }
+    readonly List<StorageRef> storages=new List<StorageRef>();
+    HashSet<int> filledInventories; bool storageDirty;
+    long nextStorageDiscover;
+    static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
+    static long NowMs(){return (long)(DateTime.UtcNow-Epoch).TotalMilliseconds;}
+    Resource[] tracked=new Resource[0];int actorCount,levelCount,scanMs,filteredGathered,filteredHidden,filteredOpened,filteredEmpty,filteredUnlocked;
+    HashSet<string> unlockedBlueprints=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    ulong recipesVm;long nextUnlockRefresh;
+    internal string[] TechTrace=new string[0];
+    internal string[] CatalogClasses=new string[0];internal int CatalogSeeded,CatalogManifest;
+    string lastError="";
+    internal Engine(Func<Settings> getter) {getSettings=getter;}
+    internal void Start() { thread=new Thread(Loop);thread.IsBackground=true;thread.Name="SN2 resource reader";thread.Start(); }
+    internal void Rescan() {forceScan=true;}
+    internal void Attach() {
+        // .NET Framework can truncate performance-counter process names at 15 chars.
+        pid=TargetPid>0?TargetPid:Native.GamePid();
+        if(pid==0)throw new InvalidOperationException("等待 Subnautica 2 运行");
+        r=new Reader(pid);if(!Native.ProcessPath(r.Handle).EndsWith("\\Subnautica2-Win64-Shipping.exe",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("所选进程与游戏路径不匹配");
+        IntPtr[] modules=new IntPtr[1];uint needed;if(!Native.EnumProcessModulesEx(r.Handle,modules,8,out needed,3)||modules[0]==IntPtr.Zero)throw new System.ComponentModel.Win32Exception();
+        ulong b=(ulong)modules[0].ToInt64();gameWindow=Native.GameWindow(pid);
+        // Layout profiles: pool and object-table RVAs for each supported build.
+        ulong[][] profiles={new ulong[]{0xc43ee00,0xc50d250},new ulong[]{0xc445e00,0xc514250}};
+        bool layout=false;
+        foreach(ulong[] profile in profiles) {
+            r.Pool=b+profile[0];r.Objects=b+profile[1];r.ResetNames();
+            if(r.NameIndex(0)!="None")continue;
+            try{r.RefreshObjects();layout=true;break;}catch(InvalidDataException){}
+        }
+        if(!layout)throw new InvalidDataException("当前游戏版本与资源配置不匹配（需更新读取配置）");
+        Files.Log("attached pid="+pid+" base=0x"+b.ToString("X")+" objects="+r.Count);
+        FindPlayer();
+        try{BuildWorldCatalog();}catch(Exception e){Files.Log("catalog: "+e.Message);}
+        try{RefreshUnlockedBlueprints();}catch(Exception e){Files.Log("unlocks: "+e.Message);}
+        nextUnlockRefresh=NowMs()+10000;
+        try{DiscoverStorages();}catch(Exception e){Files.Log("storages: "+e.Message);storageDirty=true;}
+    }
+    void FindPlayer() {
+        foreach(ulong o in r.AllObjects()) {
+            byte[] header=r.Read(o,0x28);uint flags=BitConverter.ToUInt32(header,8);
+            if((flags&0x30)!=0)continue;
+            ulong cp=BitConverter.ToUInt64(header,16);string cn=r.ClassName(cp);
+            if(!cn.Contains("PlayerController") || cn.Contains("Default__"))continue;
+            int po=r.Offset(cp,"Pawn",0x318),co=r.Offset(cp,"PlayerCameraManager",0x390),pl=r.Offset(cp,"Player",0x378);
+            ulong p=r.Q(o+(ulong)po),c=r.Q(o+(ulong)co),player=r.Q(o+(ulong)pl);
+            string playerClass=r.ClassName(r.Q(player+16));
+            if(p<65536||c<65536||!playerClass.Contains("LocalPlayer"))continue;
+            ulong level=r.Q(o+0x20),w=r.Q(level+0xc0);
+            if(r.ClassName(r.Q(w+16))!="World")continue;
+            pc=o;pcIndex=BitConverter.ToInt32(header,12);pawn=p;cam=c;world=w;pcPawn=po;pcCamera=co;
+            rootOffset=r.Offset(r.Q(p+16),"RootComponent",0x1c0);
+            cacheOffset=r.Offset(r.Q(c+16),"CameraCachePrivate",0x1580);
+            levelsOffset=r.Offset(r.Q(w+16),"Levels",0x1c8);
+            Files.Log("player=0x"+pc.ToString("X")+" world=0x"+world.ToString("X")+" camera=0x"+cam.ToString("X")+" cache=0x"+cacheOffset.ToString("X"));
+            return;
+        }
+        throw new InvalidOperationException("等待进入存档 / 角色生成");
+    }
+    void DiscoverStorages() {
+        List<StorageRef> found=new List<StorageRef>();
+        foreach(ulong o in r.AllObjects()) {
+            if(o<65536)continue;
+            ulong cp=r.Q(o+16);if(r.ClassName(cp)!="UWEInventoryStorage")continue;
+            if(r.Name(o).StartsWith("Default__",StringComparison.Ordinal))continue;
+            found.Add(new StorageRef{Ptr=o,Offset=FindItemsOffset(o)});
+        }
+        storages.Clear();storages.AddRange(found);storageDirty=found.Count==0;
+        Files.Log("inventory storages="+found.Count+(found.Count>0?" itemsOffset=0x"+found[0].Offset.ToString("X"):""));
+    }
+    int FindItemsOffset(ulong storage) {
+        for(int off=0x100;off<0x2000;off+=8) {
+            ulong data=r.Q(storage+(ulong)off);int num=r.I(storage+(ulong)off+8),cap=r.I(storage+(ulong)off+12);
+            if(num<1||num>2000||cap<num||cap>4000||data<65536)continue;
+            byte[] head=r.Read(data,0x40);
+            if(BitConverter.ToInt32(head,0)!=-1||BitConverter.ToInt32(head,4)!=-1||BitConverter.ToInt32(head,8)!=-1)continue;
+            int owner=BitConverter.ToInt32(head,0x0C);
+            if(owner<0||owner>4096)continue;
+            return off;
+        }
+        return 0x410;
+    }
+    void RefreshFilled() {
+        if(storages.Count==0){filledInventories=null;return;}
+        HashSet<int> set=new HashSet<int>();bool known=false;
+        foreach(StorageRef s in storages) {
+            ulong cp=r.Q(s.Ptr+16);
+            if(r.ClassName(cp)!="UWEInventoryStorage"){storageDirty=true;continue;}
+            ulong data=r.Q(s.Ptr+(ulong)s.Offset);
+            int num=r.I(s.Ptr+(ulong)s.Offset+8),cap=r.I(s.Ptr+(ulong)s.Offset+12);
+            if(num<0||num>2000||cap<num||cap>4000){storageDirty=true;continue;}
+            known=true;if(num==0)continue;
+            int n=Math.Min(num,2000);byte[] buf=r.Read(data,n*0x40);
+            for(int i=0;i<n;i++) {
+                int owner=BitConverter.ToInt32(buf,i*0x40+0x0C);
+                int qty=BitConverter.ToInt32(buf,i*0x40+0x28);
+                if(owner>=0&&qty>0)set.Add(owner);
+            }
+        }
+        filledInventories=known?set:null;
+    }
+    bool HasLockerItems(ulong actor,ulong cp) {
+        if(filledInventories==null){int so=r.Offset(cp,"StartupItems",728);return r.I(actor+(ulong)so+8)>0;} // fallback: StartupItems count
+        ulong inv=r.Q(actor+(ulong)r.Offset(cp,"Inventory",752));
+        if(inv<65536)return false;
+        int id=r.I(inv+296);
+        return id>=0&&filledInventories.Contains(id);
+    }
+    Camera ReadCamera() {
+        cam=r.Q(pc+(ulong)pcCamera);pawn=r.Q(pc+(ulong)pcPawn);
+        if(cam<65536||pawn<65536)throw new InvalidOperationException("正在切换场景，等待角色");
+        byte[] d=r.Read(cam+(ulong)cacheOffset+0x10,0x40);
+        Camera c=new Camera { Position=new V3(BitConverter.ToDouble(d,0),BitConverter.ToDouble(d,8),BitConverter.ToDouble(d,16)),Pitch=BitConverter.ToDouble(d,24),Yaw=BitConverter.ToDouble(d,32),Roll=BitConverter.ToDouble(d,40),Fov=BitConverter.ToSingle(d,48) };
+        if(!c.Valid)throw new InvalidDataException("等待有效相机画面");
+        return c;
+    }
+    bool Candidate(string name,Settings s) {
+        return Catalog.IsResource(name) || s.Rules.Any(rule=>rule.Enabled && rule.Keyword.Length>0 && rule.Keyword.Split(new[]{',',';','，'},StringSplitOptions.RemoveEmptyEntries).Any(k=>k.Trim().Length>0 && name.IndexOf(k.Trim(),StringComparison.OrdinalIgnoreCase)>=0));
+    }
+    string ScanDataName(ulong actor,ulong cp){
+        try {
+            int off;if(!r.Props(cp).TryGetValue("UWEAssetData",out off))return null;
+            ulong comp=r.Q(actor+(ulong)off);if(comp<65536)return null;
+            ulong ccp=r.Q(comp+16);int uoff;
+            ulong userData=0;
+            if(r.Props(ccp).TryGetValue("AssetUserData",out uoff)) {
+                // UActorComponent::AssetUserData is TArray<TObjectPtr<UAssetUserData>>.
+                ulong list=r.Q(comp+(ulong)uoff);int an=r.I(comp+(ulong)uoff+8),acap=r.I(comp+(ulong)uoff+12);
+                if(list>=65536&&an>=1&&an<16&&acap>=an)userData=r.Q(list);
+            }
+            if(userData<65536)userData=r.Q(comp+40); // legacy single-pointer layout (BP subclass)
+            if(userData<65536)return null;
+            ulong ucp=r.Q(userData+16);int doff;
+            if(!r.Props(ucp).TryGetValue("DataAssets",out doff))return null;
+            ulong data=r.Q(userData+(ulong)doff);int n=r.I(userData+(ulong)doff+8),cap=r.I(userData+(ulong)doff+12);
+            if(data<65536||n<1||n>64||cap<n)return null;
+            byte[] buf=r.Read(data,n*8);
+            for(int i=0;i<n;i++) {
+                ulong p=BitConverter.ToUInt64(buf,i*8);if(p<65536)continue;
+                string cn=r.ClassName(r.Q(p+16));
+                if(cn.IndexOf("ScanData",StringComparison.OrdinalIgnoreCase)>=0)return r.Name(p);
+            }
+            ulong first=BitConverter.ToUInt64(buf,0);
+            return first>65536?r.Name(first):null;
+        } catch(Exception e) { Files.Log("scan data: "+e.Message);return null; }
+    }
+    int ScanSeededResourceClasses(HashSet<string> set){
+        ulong array=0;int total=0;
+        foreach(ulong o in r.AllObjects()) {
+            if(o<65536)continue;
+            ulong cp=r.Q(o+16);
+            if(r.ClassName(cp)!="UWESeededResourceSpatialData")continue;
+            int off=r.Offset(cp,"ResourceData",40);
+            int n=r.I(o+(ulong)off+8);ulong d=r.Q(o+(ulong)off);
+            if(n>1000&&d>=65536){array=d;total=n;break;}
+        }
+        if(array==0)return 0;
+        HashSet<ulong> candidates=new HashSet<ulong>();
+        int chunk=1<<16;long bytes=(long)total*0x100;
+        for(long off=0;off<bytes;off+=chunk) {
+            int len=(int)Math.Min(chunk,bytes-off);
+            byte[] part=r.Read(array+(ulong)off,len);
+            for(int i=0;i+8<=len;i+=8) {
+                ulong v=BitConverter.ToUInt64(part,i);
+                if(v>=0x20000000000UL&&v<=0x21000000000UL)candidates.Add(v);
+            }
+        }
+        Regex rx=new Regex("BP_[A-Za-z0-9_]+?_C(?=_|$)");
+        foreach(ulong v in candidates) {
+            byte[] s=r.Read(v,96);if(s[0]<0x20||s[0]>=0x7F)continue;
+            int len=0;while(len<96&&s[len]>=0x20&&s[len]<0x7F)len++;
+            if(len<8)continue;
+            string text=Encoding.ASCII.GetString(s,0,len);
+            if(text.IndexOf("BP_",StringComparison.Ordinal)<0)continue;
+            foreach(Match m in rx.Matches(text))if(m.Value.Length>5&&Catalog.IsResource(m.Value))set.Add(m.Value);
+        }
+        return set.Count;
+    }
+    void BuildWorldCatalog(){
+        HashSet<string> set=new HashSet<string>(StringComparer.Ordinal);
+        CatalogSeeded=ScanSeededResourceClasses(set);
+        string gameExe=Native.ProcessPath(r.Handle);
+        if(string.IsNullOrEmpty(gameExe))try{gameExe=Process.GetProcessById(pid).MainModule.FileName;}catch{}
+        try{CatalogManifest=Catalog.AddManifestClasses(gameExe,set);}catch(Exception e){CatalogManifest=0;Files.Log("catalog manifest: "+e.Message);}
+        foreach(ulong o in r.AllObjects()) {
+            if(o<65536||o>=0x7FF000000000UL)continue;
+            ulong cp=r.Q(o+16);
+            if(r.ClassName(cp)!="BlueprintGeneratedClass")continue;
+            string nm=r.Name(o);
+            if(nm.Length<4||!nm.StartsWith("BP_",StringComparison.Ordinal))continue;
+            if(!Catalog.IsResource(nm))continue;
+            set.Add(nm);
+        }
+        CatalogClasses=set.OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+        Files.Log("world catalog="+CatalogClasses.Length+" seeded="+CatalogSeeded+" manifest="+CatalogManifest+" exe="+gameExe);
+    }
+    bool TechUnlocked(ulong actor,ulong cp,string className,out string scanData){
+        scanData=null;if(unlockedBlueprints.Count==0)return false;
+        scanData=ScanDataName(actor,cp);
+        return TechFilter.IsUnlocked(className,scanData,unlockedBlueprints);
+    }
+    void AddUnlockKeys(ulong o,ulong cp,string property,HashSet<string> keys){
+        int off;if(!r.Props(cp).TryGetValue(property,out off))return;
+        ulong data=r.Q(o+(ulong)off);int n=r.I(o+(ulong)off+8),cap=r.I(o+(ulong)off+12);
+        if(data<65536||n<1||n>4096||cap<n)return;
+        byte[] buf=r.Read(data,n*16); // TArray<TSoftObjectPtr<>> stride 0x10: object pointer + weak serial
+        for(int i=0;i<n;i++) {
+            ulong p=BitConverter.ToUInt64(buf,i*16);
+            if(p<65536||r.Q(p+16)<65536)continue;
+            string nm=r.Name(p);if(nm.Length==0||nm.StartsWith("Default__",StringComparison.Ordinal))continue;
+            string cls=r.ClassName(r.Q(p+16));
+            if(cls.IndexOf("Recipe",StringComparison.OrdinalIgnoreCase)<0&&cls.IndexOf("Construct",StringComparison.OrdinalIgnoreCase)<0)continue;
+            string signature=TechFilter.Signature(nm);
+            if(signature.Length>=4)keys.Add(signature);
+        }
+    }
+    void RefreshUnlockedBlueprints(){
+        HashSet<string> keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ulong vm=0,vmcp=0;
+        if(recipesVm>=65536&&recipesVm<0x7FF000000000UL) {
+            ulong cp=r.Q(recipesVm+16);
+            if(cp>=65536&&r.ClassName(cp)=="SN2RecipesListViewModel"&&r.Name(recipesVm).IndexOf("RecipesListViewModel",StringComparison.Ordinal)>=0){vm=recipesVm;vmcp=cp;}
+        }
+        if(vm==0) {
+            foreach(ulong o in r.AllObjects()) {
+                if(o<65536||o>=0x7FF000000000UL)continue; // skip CDO templates living in the module image
+                ulong cp=r.Q(o+16);
+                if(r.ClassName(cp)!="SN2RecipesListViewModel")continue;
+                string nm=r.Name(o);
+                if(nm.StartsWith("Default__",StringComparison.Ordinal)||nm.IndexOf("RecipesListViewModel",StringComparison.Ordinal)<0)continue;
+                HashSet<string> trial=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                AddUnlockKeys(o,cp,"UnlockedRecipes",trial);
+                if(trial.Count==0)continue;
+                vm=o;vmcp=cp;keys=trial;
+                AddUnlockKeys(o,cp,"UnlockedBuilderActions",keys);
+                break;
+            }
+        }
+        if(vm==0){if(unlockedBlueprints.Count==0)unlockedBlueprints=keys;return;}
+        recipesVm=vm;
+        if(keys.Count==0){
+            AddUnlockKeys(vm,vmcp,"UnlockedRecipes",keys);
+            AddUnlockKeys(vm,vmcp,"UnlockedBuilderActions",keys);
+        }
+        if(keys.Count>0)unlockedBlueprints=keys;
+        Files.Log("unlocked blueprints="+unlockedBlueprints.Count+" vm=0x"+vm.ToString("X"));
+    }
+    bool Collectible(ulong actor,ulong cp,ulong root,string className,out string reason){
+        if(r.ClassName(cp).IndexOf("WorldSupplyLocker",StringComparison.OrdinalIgnoreCase)>=0&&!HasLockerItems(actor,cp)){reason="empty";return false;}
+        if(r.Bool(actor,cp,"CrateHasBeenOpened")){reason="opened";return false;}
+        if(r.Bool(actor,cp,"bHasBeenGathered")){reason="gathered";return false;}
+        if(r.Bool(actor,cp,"bActorIsBeingDestroyed")||(r.U(actor+8)&0x18000)!=0){reason="destroyed";return false;}
+        if(r.Bool(actor,cp,"bHidden")){reason="hidden";return false;}
+        ulong rootClass=r.Q(root+16);
+        if(rootClass>65536&&r.Bool(root,rootClass,"bHiddenInGame")){reason="hidden";return false;}
+        if(Catalog.Category(className)=="tech") {
+            string scanData;
+            if(TechUnlocked(actor,cp,className,out scanData)){reason="unlocked";return false;}
+        }
+        reason="";return true;
+    }
+    void Scan(Settings s,V3 player) {
+        Stopwatch sw=Stopwatch.StartNew();r.RefreshObjects();filteredGathered=filteredHidden=filteredOpened=filteredEmpty=filteredUnlocked=0;
+        if(NowMs()>=nextUnlockRefresh){try{RefreshUnlockedBlueprints();}catch(Exception e){Files.Log("unlocks: "+e.Message);}nextUnlockRefresh=NowMs()+10000;}
+        if(storageDirty||storages.Count==0||NowMs()>=nextStorageDiscover){try{DiscoverStorages();}catch(Exception e){Files.Log("storages: "+e.Message);}nextStorageDiscover=NowMs()+30000;}
+        RefreshFilled();
+        ulong array=r.Q(world+(ulong)levelsOffset);int n=r.I(world+(ulong)levelsOffset+8);
+        if(n<1||n>8192)throw new InvalidDataException("等待世界区块加载");
+        byte[] data=r.Read(array,n*8);HashSet<ulong> levels=new HashSet<ulong>();
+        levels.Add(r.Q(world+0x30));for(int i=0;i<n;i++)levels.Add(BitConverter.ToUInt64(data,i*8));
+        HashSet<ulong> actors=new HashSet<ulong>();List<Resource> found=new List<Resource>();List<string> trace=new List<string>();
+        foreach(ulong level in levels) {
+            if(level<65536)continue;
+            foreach(uint ao in new uint[]{0xa0,0xb0}) {
+                byte[] ar=r.Read(level+ao,16);ulong ptr=BitConverter.ToUInt64(ar,0);int count=BitConverter.ToInt32(ar,8),cap=BitConverter.ToInt32(ar,12);
+                if(count<1||count>100000||cap<count||cap>200000)continue;
+                byte[] entries=r.Read(ptr,count*8);
+                for(int j=0;j<count;j++) {
+                    ulong a=BitConverter.ToUInt64(entries,j*8);if(a<65536||!actors.Add(a))continue;
+                    byte[] head=r.Read(a,0x28);ulong cp=BitConverter.ToUInt64(head,16);
+                    string cn=r.ClassName(cp);if(!Candidate(cn,s))continue;
+                    if((BitConverter.ToUInt32(head,8)&0x30)!=0 || BitConverter.ToUInt64(head,32)!=level)continue;
+                    ulong root=r.Q(a+(ulong)rootOffset);if(root<65536)continue;
+                    if(Catalog.Category(cn)=="tech"&&trace.Count<80){string sd;bool unlocked=TechUnlocked(a,cp,cn,out sd);trace.Add(cn+" | "+(sd??"-")+" | "+(unlocked?"已解锁→隐藏":"未解锁→显示"));}
+                    string reason;if(!Collectible(a,cp,root,cn,out reason)){if(reason=="opened")filteredOpened++;else if(reason=="gathered")filteredGathered++;else if(reason=="empty")filteredEmpty++;else if(reason=="unlocked")filteredUnlocked++;else filteredHidden++;continue;}
+                    V3 pos=r.Vec(root+0x220);if(!pos.Valid || pos.Length<1)continue;
+                    double dist=(pos-player).Length/100;if(dist>2100)continue;
+                    int ix=BitConverter.ToInt32(head,12);if(!r.Valid(a,ix))continue;
+                    found.Add(new Resource{Actor=a,Index=ix,Class=cp,Root=root,ClassName=cn,Label=Catalog.Label(cn),Category=Catalog.Category(cn),Position=pos,Distance=dist});
+                }
+            }
+        }
+        tracked=found.OrderBy(a=>a.Distance).Take(5000).ToArray();actorCount=actors.Count;levelCount=levels.Count;scanMs=(int)sw.ElapsedMilliseconds;TechTrace=trace.ToArray();
+    }
+    Resource[] UpdateResources(V3 player) {
+        if(storages.Count>0)RefreshFilled();
+        List<Resource> list=new List<Resource>();
+        foreach(Resource a in tracked) {
+            if(!r.Valid(a.Actor,a.Index)||r.Q(a.Actor+16)!=a.Class)continue;
+            ulong root=r.Q(a.Actor+(ulong)rootOffset);if(root<65536)continue;
+            string reason;if(!Collectible(a.Actor,a.Class,root,a.ClassName,out reason))continue;
+            V3 p=r.Vec(root+0x220);if(!p.Valid||p.Length<1)continue;
+            list.Add(new Resource{Actor=a.Actor,Root=root,Class=a.Class,Index=a.Index,ClassName=a.ClassName,Label=a.Label,Category=a.Category,Position=p,Distance=(p-player).Length/100});
+        }
+        return list.OrderBy(a=>a.Distance).ToArray();
+    }
+    void Loop() {
+        long nextScan=0,nextUpdate=0;Stopwatch clock=Stopwatch.StartNew();Resource[] resources=new Resource[0];
+        while(!stop) {
+            try {
+                if(r==null) { Attach();nextScan=0;nextUpdate=0; }
+                uint exitCode;if(!Native.GetExitCodeProcess(r.Handle,out exitCode)||exitCode!=259)throw new InvalidOperationException("游戏已退出，等待重新启动");
+                if(!r.Valid(pc,pcIndex))throw new InvalidOperationException("角色已切换，重新连接");
+                Camera camera=ReadCamera();V3 player=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);
+                Settings s=getSettings();long now=clock.ElapsedMilliseconds;
+                if(forceScan||now>=nextScan) { forceScan=false;Scan(s,player);nextScan=clock.ElapsedMilliseconds+2000;nextUpdate=0; }
+                if(now>=nextUpdate) { resources=UpdateResources(player);nextUpdate=clock.ElapsedMilliseconds+100; }
+                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+                lastError="";Thread.Sleep(15);
+            } catch(Exception e) {
+                Latest=new Frame{Status=e.Message};if(lastError!=e.Message){Files.Log(e.ToString());lastError=e.Message;}
+                if(r!=null){r.Dispose();r=null;}
+                tracked=new Resource[0];pc=cam=pawn=world=0;
+                for(int i=0;i<15&&!stop;i++)Thread.Sleep(100);
+            }
+        }
+        if(r!=null)r.Dispose();
+    }
+    internal Frame ReadOnce() {
+        Attach();Camera c=ReadCamera();V3 p=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);Scan(getSettings(),p);
+        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+    }
+    public void Dispose() {stop=true;if(thread!=null){thread.Join(3000);}else{if(r!=null)r.Dispose();}}
+}
+}
