@@ -36,6 +36,10 @@ internal sealed class Reader:IDisposable {
         byte[] b=BitConverter.GetBytes(value);UIntPtr written;
         return Native.WriteProcessMemory(Handle,(IntPtr)(long)p,b,(UIntPtr)b.Length,out written)&&written.ToUInt64()==(ulong)b.Length;
     }
+    internal bool WBytes(ulong p,byte[] b) {
+        UIntPtr written;
+        return Native.WriteProcessMemory(Handle,(IntPtr)(long)p,b,(UIntPtr)b.Length,out written)&&written.ToUInt64()==(ulong)b.Length;
+    }
     internal bool WVec3(ulong p,V3 value) {
         byte[] b=new byte[24];
         BitConverter.GetBytes(value.X).CopyTo(b,0);
@@ -117,6 +121,7 @@ internal sealed class Engine:IDisposable {
     readonly HashSet<ulong> energyPtrs=new HashSet<ulong>();
     long nextEnergyDiscover;ulong energyPawn;
     long nextTeammateRefresh;
+    V3 tpTarget;DateTime tpUntil;bool tpActive;
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     static long NowMs(){return (long)(DateTime.UtcNow-Epoch).TotalMilliseconds;}
     Resource[] tracked=new Resource[0];int actorCount,levelCount,scanMs,filteredGathered,filteredHidden,filteredOpened,filteredEmpty,filteredUsed,filteredUnlocked;
@@ -585,9 +590,36 @@ internal sealed class Engine:IDisposable {
         ulong myRoot=r.Q(pawn+(ulong)rootOffset);
         if(myRoot<65536)throw new InvalidDataException("本地根组件无效");
         V3 above=new V3(pos.X,pos.Y,pos.Z+250);
+        ulong cp=r.Q(pawn+16);ulong mv=0;
+        try{int off;if(r.Props(cp).TryGetValue("CharacterMovement",out off))mv=r.Q(pawn+(ulong)off);}catch{}
+        if(mv>65536) {
+            // server ignores client position errors without this; force client-authoritative placement
+            byte cur=r.Read(mv+0x566,1)[0];
+            if((cur&0x02)==0)r.WBytes(mv+0x566,new byte[]{(byte)(cur|0x02)});
+            r.WVec3(mv+0xe0,V3.Zero); // zero velocity so physics does not drag back
+        }
         if(!r.WVec3(myRoot+0x220,above))throw new InvalidDataException("写入坐标失败");
-        Files.Log("teleport -> "+above.X.ToString("0")+","+above.Y.ToString("0")+","+above.Z.ToString("0"));
+        tpTarget=above;tpUntil=DateTime.UtcNow.AddSeconds(2);tpActive=true;
+        Files.Log("teleport -> "+above.X.ToString("0")+","+above.Y.ToString("0")+","+above.Z.ToString("0")+" hold 2s");
         return "已传送到 "+(above.X/100).ToString("0.0")+", "+(above.Y/100).ToString("0.0")+", "+(above.Z/100).ToString("0.0")+" m";
+    }
+    void UpdateTeleportHold() {
+        if(!tpActive)return;
+        if(DateTime.UtcNow>tpUntil||!tpTarget.Valid){tpActive=false;return;}
+        try {
+            ulong root=r.Q(pawn+(ulong)rootOffset);
+            if(root>65536) {
+                V3 cur=r.Vec(root+0x220);
+                if(Math.Abs(cur.X-tpTarget.X)>100||Math.Abs(cur.Y-tpTarget.Y)>100) {
+                    r.WVec3(root+0x220,tpTarget);
+                    ulong cp=r.Q(pawn+16);int off;
+                    if(r.Props(cp).TryGetValue("CharacterMovement",out off)) {
+                        ulong mv=r.Q(pawn+(ulong)off);
+                        if(mv>65536)r.WVec3(mv+0xe0,V3.Zero);
+                    }
+                }
+            }
+        } catch(Exception e){Files.Log("tp hold: "+e.Message);}
     }
     void DiscoverStorages() {
         List<StorageRef> found=new List<StorageRef>();
@@ -930,6 +962,7 @@ internal sealed class Engine:IDisposable {
                 UpdateBackpack(s,now);
                 UpdateAttributes(s,now);
                 UpdateBattery(s,now);
+                UpdateTeleportHold();
                 if(forceScan||now>=nextScan) { forceScan=false;Scan(s,player);nextScan=clock.ElapsedMilliseconds+2000;nextUpdate=0; }
                 try{if(now>=nextTeammateRefresh){RefreshTeammates(player);nextTeammateRefresh=now+3000;}}catch(Exception te){Files.Log("teammates: "+te.Message);}
                 if(now>=nextUpdate) { resources=UpdateResources(player);nextUpdate=clock.ElapsedMilliseconds+100; }

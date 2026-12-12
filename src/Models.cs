@@ -75,6 +75,7 @@ internal struct V3 {
     public double X,Y,Z;
     public V3(double x,double y,double z) { X=x;Y=y;Z=z; }
     public static V3 operator -(V3 a,V3 b) { return new V3(a.X-b.X,a.Y-b.Y,a.Z-b.Z); }
+    public static V3 Zero { get { return new V3(0,0,0); } }
     public double Dot(V3 v) { return X*v.X+Y*v.Y+Z*v.Z; }
     public double Length { get { return Math.Sqrt(X*X+Y*Y+Z*Z); } }
     public bool Valid { get { return !double.IsNaN(X+Y+Z) && !double.IsInfinity(X+Y+Z) && Math.Abs(X)<1e10 && Math.Abs(Y)<1e10 && Math.Abs(Z)<1e10; } }
