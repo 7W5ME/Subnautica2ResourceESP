@@ -27,6 +27,7 @@ internal static class FilterChecks {
         Check(Catalog.Label("BP_SupplyCrate_Gold_C")=="野生箱子","crate name takes precedence over contents");
         Check(Catalog.Label("BP_WorldSupplyLocker_C")=="野生储存箱子"&&Catalog.Label("BP_WorldSupplyLocker_Blighted_C")=="野生储存箱子","locker name in menu and markers");
         Check(Catalog.IsTechSite("BP_BioLab_C")&&Catalog.IsTechSite("BP_BioLab_Site1_C")&&!Catalog.IsTechSite("WBP_BioLabScreen_C")&&!Catalog.IsTechSite("BP_BioLab_UAID_TEST"),"biolab tech site detection");
+        Check(Catalog.IsTechSite("BP_UpgradeTerminal_C")&&Catalog.Label("BP_UpgradeTerminal_C")=="玩家升级台"&&Catalog.Category("BP_UpgradeTerminal_C")=="tech","upgrade terminal tech site");
         Check(Catalog.IsResource("BP_BioLab_C")&&Catalog.IsResource("BP_BioLab_Site1_C"),"biolab buildings are resources");
         Check(Catalog.Category("BP_BioLab_C")=="tech"&&Catalog.Label("BP_BioLab_C")=="生物实验室","biolab category and label");
         Check(Catalog.Form("BP_ResourceDeposit_Troilite_C")=="large"&&Catalog.Form("BP_ResourceNode_Salt_C")=="medium"&&Catalog.Form("BP_WorldPopSpawnedAtacamiteLoose_C")=="small","world catalog ore forms");

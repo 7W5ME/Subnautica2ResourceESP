@@ -262,7 +262,7 @@ internal static class Catalog {
         if(Matched.Any(n.Contains)||n.Contains("worldpop2")||n.Contains("drillable")||n.Contains("troilite")||n.Contains("needle"))return true;
         return n.StartsWith("bp_") && PlantWords.Any(n.Contains);
     }
-    internal static readonly string[] TechSiteWords={"biolab","dnaboard","dnabank","upgradestation","enhancestation"};
+    internal static readonly string[] TechSiteWords={"biolab","dnaboard","dnabank","upgradestation","enhancestation","upgradeterminal"};
     internal static bool IsTechSite(string name) {
         if(string.IsNullOrEmpty(name))return false;
         string n=name.ToLowerInvariant();
@@ -274,6 +274,7 @@ internal static class Catalog {
         if(name.IndexOf("SupplyCrate",StringComparison.OrdinalIgnoreCase)>=0)return "野生箱子";
         if(IsTechSite(name)) {
             if(name.ToLowerInvariant().Contains("biolab"))return "生物实验室";
+            if(name.ToLowerInvariant().Contains("upgradeterminal"))return "玩家升级台";
             return "科技升级装置";
         }
         string n=name.ToLowerInvariant();foreach(string[] p in Labels) if(n.Contains(p[0].ToLowerInvariant())) return p[1];
