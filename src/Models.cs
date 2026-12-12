@@ -129,7 +129,7 @@ internal class InventoryInfo {
 #pragma warning restore 0649
 internal class Frame {
     public DateTime Time=DateTime.UtcNow; public Camera Camera; public V3 Player;
-    public Resource[] Resources=new Resource[0]; public int Actors,Levels,ScanMs,FilteredGathered,FilteredHidden,FilteredOpened,FilteredEmpty,FilteredUnlocked,UnlockedBlueprints;
+    public Resource[] Resources=new Resource[0]; public int Actors,Levels,ScanMs,FilteredGathered,FilteredHidden,FilteredOpened,FilteredEmpty,FilteredUsed,FilteredUnlocked,UnlockedBlueprints;
     public int BackpackCapacity,BackpackContainerCapacity,BackpackTarget;
     public string BackpackStatus="";
     public float PlayerHealth,PlayerMaxHealth,PlayerOxygen,PlayerMaxOxygen,PlayerFood,PlayerWater;

@@ -110,7 +110,7 @@ internal sealed class Engine:IDisposable {
     long nextEnergyDiscover;ulong energyPawn;
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     static long NowMs(){return (long)(DateTime.UtcNow-Epoch).TotalMilliseconds;}
-    Resource[] tracked=new Resource[0];int actorCount,levelCount,scanMs,filteredGathered,filteredHidden,filteredOpened,filteredEmpty,filteredUnlocked;
+    Resource[] tracked=new Resource[0];int actorCount,levelCount,scanMs,filteredGathered,filteredHidden,filteredOpened,filteredEmpty,filteredUsed,filteredUnlocked;
     HashSet<string> unlockedBlueprints=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     ulong recipesVm;long nextUnlockRefresh;
     internal string[] TechTrace=new string[0];
@@ -788,6 +788,12 @@ internal sealed class Engine:IDisposable {
         Files.Log("unlocked blueprints="+unlockedBlueprints.Count+" vm=0x"+vm.ToString("X"));
     }
     bool Collectible(ulong actor,ulong cp,ulong root,string className,out string reason){
+        if(Catalog.IsTechSite(className)) {
+            int off;if(r.Props(cp).TryGetValue("InteractedPlayers",out off)) {
+                int used=r.I(actor+(ulong)off+8);
+                if(used>0){reason="used";return false;}
+            }
+        }
         if(r.ClassName(cp).IndexOf("WorldSupplyLocker",StringComparison.OrdinalIgnoreCase)>=0&&!HasLockerItems(actor,cp)){reason="empty";return false;}
         if(r.Bool(actor,cp,"CrateHasBeenOpened")){reason="opened";return false;}
         if(r.Bool(actor,cp,"bHasBeenGathered")){reason="gathered";return false;}
@@ -802,7 +808,7 @@ internal sealed class Engine:IDisposable {
         reason="";return true;
     }
     void Scan(Settings s,V3 player) {
-        Stopwatch sw=Stopwatch.StartNew();r.RefreshObjects();filteredGathered=filteredHidden=filteredOpened=filteredEmpty=filteredUnlocked=0;
+        Stopwatch sw=Stopwatch.StartNew();r.RefreshObjects();filteredGathered=filteredHidden=filteredOpened=filteredEmpty=filteredUsed=filteredUnlocked=0;
         if(NowMs()>=nextUnlockRefresh){try{RefreshUnlockedBlueprints();}catch(Exception e){Files.Log("unlocks: "+e.Message);}nextUnlockRefresh=NowMs()+10000;}
         if(storageDirty||storages.Count==0||NowMs()>=nextStorageDiscover){try{DiscoverStorages();}catch(Exception e){Files.Log("storages: "+e.Message);}nextStorageDiscover=NowMs()+30000;}
         RefreshFilled();
@@ -824,7 +830,7 @@ internal sealed class Engine:IDisposable {
                     if((BitConverter.ToUInt32(head,8)&0x30)!=0 || BitConverter.ToUInt64(head,32)!=level)continue;
                     ulong root=r.Q(a+(ulong)rootOffset);if(root<65536)continue;
                     if(Catalog.Category(cn)=="tech"&&trace.Count<80){string sd;bool unlocked=TechUnlocked(a,cp,cn,out sd);trace.Add(cn+" | "+(sd??"-")+" | "+(unlocked?"已解锁→隐藏":"未解锁→显示"));}
-                    string reason;if(!Collectible(a,cp,root,cn,out reason)){if(reason=="opened")filteredOpened++;else if(reason=="gathered")filteredGathered++;else if(reason=="empty")filteredEmpty++;else if(reason=="unlocked")filteredUnlocked++;else filteredHidden++;continue;}
+                    string reason;if(!Collectible(a,cp,root,cn,out reason)){if(reason=="opened")filteredOpened++;else if(reason=="gathered")filteredGathered++;else if(reason=="empty")filteredEmpty++;else if(reason=="used")filteredUsed++;else if(reason=="unlocked")filteredUnlocked++;else filteredHidden++;continue;}
                     V3 pos=r.Vec(root+0x220);if(!pos.Valid || pos.Length<1)continue;
                     double dist=(pos-player).Length/100;if(dist>2100)continue;
                     int ix=BitConverter.ToInt32(head,12);if(!r.Valid(a,ix))continue;
@@ -860,7 +866,7 @@ internal sealed class Engine:IDisposable {
                 UpdateBattery(s,now);
                 if(forceScan||now>=nextScan) { forceScan=false;Scan(s,player);nextScan=clock.ElapsedMilliseconds+2000;nextUpdate=0; }
                 if(now>=nextUpdate) { resources=UpdateResources(player);nextUpdate=clock.ElapsedMilliseconds+100; }
-                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUsed=filteredUsed,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
                 lastError="";Thread.Sleep(15);
             } catch(Exception e) {
                 Latest=new Frame{Status=e.Message};if(lastError!=e.Message){Files.Log(e.ToString());lastError=e.Message;}
@@ -875,7 +881,7 @@ internal sealed class Engine:IDisposable {
         Attach();Settings s=getSettings();Camera c=ReadCamera();V3 p=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);Scan(s,p);
         long now=NowMs();
         UpdateBackpack(s,now);UpdateAttributes(s,now);UpdateBattery(s,now);
-        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUsed=filteredUsed,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
     }
     public void Dispose() {stop=true;if(thread!=null){thread.Join(3000);}else{if(r!=null)r.Dispose();}}
 }
