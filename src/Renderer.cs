@@ -36,7 +36,7 @@ internal sealed class Painter:IDisposable {
             HashSet<string> hidden=new HashSet<string>(s.HiddenClasses,StringComparer.OrdinalIgnoreCase);
             foreach(Resource a in frame.Resources) {
                 if(!Catalog.Allowed(a,s))continue;
-                Rule rule=Catalog.MatchingRule(a,s);
+                Rule rule=a.Category=="tech"&&Catalog.IsTechSite(a.ClassName)?Catalog.SiteRule(s):Catalog.MatchingRule(a,s);
                 int limit=rule!=null&&rule.Distance>0?Math.Min(s.MaxDistance,rule.Distance):s.MaxDistance;
                 if(a.Distance>limit||a.Distance<0.2)continue;
                 Eligible++;

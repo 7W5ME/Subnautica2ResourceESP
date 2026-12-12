@@ -101,6 +101,7 @@ internal sealed class App:ApplicationContext {
             string open=Files.PathOf("menu.request");if(File.Exists(open)){File.Delete(open);menu.ShowMenu();}
             string memoryRequest=Files.PathOf("memory.request");if(File.Exists(memoryRequest)){File.Delete(memoryRequest);menu.ShowMemory();}
             string filterTest=Files.PathOf("verify-filters.request");if(File.Exists(filterTest)&&f.Resources.Length>0){File.Delete(filterTest);menu.VerifyFilters();}
+            string techRule=Files.PathOf("tech-rule.request");if(File.Exists(techRule)){File.Delete(techRule);menu.AddTechSiteRule();}
             string capture=Files.PathOf("capture.request");if(File.Exists(capture)){File.Delete(capture);Capture(f);}
             string verify=Files.PathOf("verify-keyboard.request");if(File.Exists(verify)){File.Delete(verify);StartKeyboardVerification();}
             string importConfig=Files.PathOf("import-config.request");

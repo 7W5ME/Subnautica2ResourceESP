@@ -257,18 +257,31 @@ internal static class Catalog {
     }
     internal static bool IsResource(string name) {
         string n=name.ToLowerInvariant();if(n.Contains("worldsupplylocker"))return true;
+        if(IsTechSite(name))return true;
         if(Excluded.Any(n.Contains))return false;
         if(Matched.Any(n.Contains)||n.Contains("worldpop2")||n.Contains("drillable")||n.Contains("troilite")||n.Contains("needle"))return true;
         return n.StartsWith("bp_") && PlantWords.Any(n.Contains);
     }
+    internal static readonly string[] TechSiteWords={"biolab","dnaboard","dnabank","upgradestation","enhancestation"};
+    internal static bool IsTechSite(string name) {
+        if(string.IsNullOrEmpty(name))return false;
+        string n=name.ToLowerInvariant();
+        if(n.Contains("default__")||n.Contains("widget")||n.Contains("buttonstyle")||n.Contains("anim")||n.Contains("_uaid")||n.StartsWith("abp_")||n.StartsWith("wbp_"))return false;
+        return TechSiteWords.Any(n.Contains);
+    }
     internal static string Label(string name) {
         if(name.IndexOf("WorldSupplyLocker",StringComparison.OrdinalIgnoreCase)>=0)return "野生储存箱子";
         if(name.IndexOf("SupplyCrate",StringComparison.OrdinalIgnoreCase)>=0)return "野生箱子";
+        if(IsTechSite(name)) {
+            if(name.ToLowerInvariant().Contains("biolab"))return "生物实验室";
+            return "科技升级装置";
+        }
         string n=name.ToLowerInvariant();foreach(string[] p in Labels) if(n.Contains(p[0].ToLowerInvariant())) return p[1];
         return name.Replace("BP_","").Replace("WorldPopSpawned","").Replace("ResourceNode_","").Replace("_C","").Replace("_"," ");
     }
     internal static string Category(string name) {
         string n=name.ToLowerInvariant();
+        if(IsTechSite(name))return "tech";
         if(new[]{"titanium","copper","silver","gold","lead","nickel","metal","steel","rebar","strontium","tungsten"}.Any(n.Contains))return "metal";
         if(new[]{"quartz","crystal","diamond","ruby","lithium","salt","sulfur","magnetite","kyanite","celestine","atacamite","fulgurite","graphene","uraninite","troilite","methane","clathrate","ferrofluid","unobtanium","rawore","silica","deeproot","fordite","pearl"}.Any(n.Contains))return "mineral";
         if(new[]{"fragment","databox","bioprint","blueprint","tech","circuit"}.Any(n.Contains))return "tech";
@@ -281,6 +294,9 @@ internal static class Catalog {
     internal static Rule MatchingRule(Resource a,Settings settings) {
         string text=a.ClassName+" "+a.Label;
         return settings.Rules.FirstOrDefault(r=>r.Enabled && r.Keyword.Length>0 && r.Keyword.Split(new[]{',',';','，'},StringSplitOptions.RemoveEmptyEntries).Any(k=>k.Trim().Length>0 && text.IndexOf(k.Trim(),StringComparison.OrdinalIgnoreCase)>=0));
+    }
+    internal static Rule SiteRule(Settings settings) {
+        return settings.Rules.FirstOrDefault(r=>r!=null&&r.Enabled&&(r.Keyword=="BP_BioLab"||r.Keyword=="BioLab")&&r.Label=="生物实验室");
     }
 }
 }

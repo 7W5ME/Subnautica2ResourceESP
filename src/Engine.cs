@@ -115,6 +115,7 @@ internal sealed class Engine:IDisposable {
     ulong recipesVm;long nextUnlockRefresh;
     internal string[] TechTrace=new string[0];
     internal string[] CatalogClasses=new string[0];internal int CatalogSeeded,CatalogManifest;
+    internal string[] TechCatalog=new string[0];
     internal MapPoint[] SeededMap=new MapPoint[0];
     internal Poi[] MapPois=new Poi[0];
     internal MapRegion[] MapRegions=new MapRegion[0];
@@ -496,6 +497,7 @@ internal sealed class Engine:IDisposable {
         healthSet=survivalSet=0;energyPtrs.Clear();nextAttributeDiscover=0;nextEnergyDiscover=0;energyPawn=0;
         FindPlayer();
         try{BuildWorldCatalog();}catch(Exception e){Files.Log("catalog: "+e.Message);}
+        try{BuildTechCatalog();}catch(Exception e){Files.Log("tech catalog: "+e.Message);}
         try{RefreshUnlockedBlueprints();}catch(Exception e){Files.Log("unlocks: "+e.Message);}
         nextUnlockRefresh=NowMs()+10000;
         try{DiscoverStorages();}catch(Exception e){Files.Log("storages: "+e.Message);storageDirty=true;}
@@ -719,6 +721,21 @@ internal sealed class Engine:IDisposable {
         CatalogClasses=set.OrderBy(x=>x,StringComparer.Ordinal).ToArray();
         Files.Log("world catalog="+CatalogClasses.Length+" seeded="+CatalogSeeded+" manifest="+CatalogManifest+" exe="+gameExe);
     }
+    void BuildTechCatalog() {
+        HashSet<string> set=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(ulong o in r.AllObjects()) {
+            if(o<65536||o>=0x7FF000000000UL)continue;
+            ulong cp=r.Q(o+16);
+            if(r.ClassName(cp)!="BlueprintGeneratedClass")continue;
+            string nm=r.Name(o);
+            if(nm.Length<5||!nm.StartsWith("BP_",StringComparison.Ordinal)||nm.EndsWith("_C",StringComparison.Ordinal)==false)continue;
+            if(nm.IndexOf("Default__",StringComparison.OrdinalIgnoreCase)>=0)continue;
+            if(!Catalog.IsTechSite(nm))continue;
+            set.Add(nm);
+        }
+        TechCatalog=set.OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+        Files.Log("tech catalog="+TechCatalog.Length);
+    }
     bool TechUnlocked(ulong actor,ulong cp,string className,out string scanData){
         scanData=null;if(unlockedBlueprints.Count==0)return false;
         scanData=ScanDataName(actor,cp);
@@ -778,7 +795,7 @@ internal sealed class Engine:IDisposable {
         if(r.Bool(actor,cp,"bHidden")){reason="hidden";return false;}
         ulong rootClass=r.Q(root+16);
         if(rootClass>65536&&r.Bool(root,rootClass,"bHiddenInGame")){reason="hidden";return false;}
-        if(Catalog.Category(className)=="tech") {
+        if(Catalog.Category(className)=="tech"&&!Catalog.IsTechSite(className)) {
             string scanData;
             if(TechUnlocked(actor,cp,className,out scanData)){reason="unlocked";return false;}
         }

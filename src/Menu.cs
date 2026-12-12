@@ -388,12 +388,17 @@ internal sealed class Menu:Form {
         Button icon=Button("导入 PNG 图标",delegate{ImportIcon();});icon.Width=130;actions.Controls.Add(icon);
         Button save=Button("保存规则",delegate{SaveRules();});save.Width=100;actions.Controls.Add(save);
         Button presets=Button("添加矿物预设",delegate{foreach(string key in new[]{"Titanium","Copper","Quartz","Silver","Gold","Lithium","Diamond","Salt"}){if(!rules.Rows.Cast<DataGridViewRow>().Any(row=>Convert.ToString(row.Cells[1].Value).Equals(key,StringComparison.OrdinalIgnoreCase)))rules.Rows.Add(true,key,Catalog.Label(key),"跟随全局",ColorTranslator.ToHtml(Catalog.ColorFor(Catalog.Category(key))),0,"");}SaveRules();});presets.Width=130;actions.Controls.Add(presets);
+        Button techSite=Button("添加生物实验室",delegate{if(!rules.Rows.Cast<DataGridViewRow>().Any(row=>Convert.ToString(row.Cells[1].Value).Equals("BP_BioLab",StringComparison.OrdinalIgnoreCase)))rules.Rows.Add(true,"BP_BioLab","生物实验室","跟随全局","#B9A3FF",0,"");SaveRules();});techSite.Width=140;actions.Controls.Add(techSite);
         Button clear=Button("清除选中图标",delegate{if(rules.CurrentRow!=null){rules.CurrentRow.Cells[6].Value="";SaveRules();}});clear.Width=130;actions.Controls.Add(clear);
         page.Controls.Add(rules);page.Controls.Add(actions);page.Controls.Add(hint);
     }
     void AddRule(string cls,string label){
         rules.Rows.Add(true,cls,label,"跟随全局",ColorTranslator.ToHtml(Catalog.ColorFor(Catalog.Category(cls))),0,"");SaveRules();
         ShowPage(3);rules.CurrentCell=rules.Rows[rules.Rows.Count-1].Cells[1];
+    }
+    internal void AddTechSiteRule(){
+        foreach(string cls in engine.TechCatalog)AddRule(cls,Catalog.Label(cls));
+        ShowPage(3);
     }
     void SaveRules(){
         rules.EndEdit();List<Rule> list=new List<Rule>();
