@@ -167,6 +167,9 @@ internal sealed class Menu:Form {
         CheckBox regions=new CheckBox{Text="生物群系",Checked=true,AutoSize=true,Margin=new Padding(0,4,0,3),ForeColor=ForeColor};
         regions.CheckedChanged+=delegate{map.ShowRegions=regions.Checked;};
         layers.Controls.Add(seeded);layers.Controls.Add(loaded);layers.Controls.Add(pois);layers.Controls.Add(regions);
+        CheckBox showMates=new CheckBox{Text="队友",Checked=true,AutoSize=true,Margin=new Padding(0,4,16,3),ForeColor=ForeColor};
+        showMates.CheckedChanged+=delegate{map.ShowTeammates=showMates.Checked;};
+        layers.Controls.Add(showMates);
         top.Controls.Add(layers);top.Controls.Add(actions);top.Controls.Add(sub);top.Controls.Add(title);
         map.Dock=DockStyle.Fill;map.Margin=new Padding(0);
         Label hint=new Label{Dock=DockStyle.Bottom,Height=24,Text="地图坐标单位为米；圆点=物资，菱形=兴趣点；悬停查看名称与距离；点击底部 POI 图例可开关分类。F8 随时打开地图。",ForeColor=Color.FromArgb(129,151,166)};

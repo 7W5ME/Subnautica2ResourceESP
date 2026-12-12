@@ -36,6 +36,14 @@ internal sealed class Reader:IDisposable {
         byte[] b=BitConverter.GetBytes(value);UIntPtr written;
         return Native.WriteProcessMemory(Handle,(IntPtr)(long)p,b,(UIntPtr)b.Length,out written)&&written.ToUInt64()==(ulong)b.Length;
     }
+    internal bool WVec3(ulong p,V3 value) {
+        byte[] b=new byte[24];
+        BitConverter.GetBytes(value.X).CopyTo(b,0);
+        BitConverter.GetBytes(value.Y).CopyTo(b,8);
+        BitConverter.GetBytes(value.Z).CopyTo(b,16);
+        UIntPtr written;
+        return Native.WriteProcessMemory(Handle,(IntPtr)(long)p,b,(UIntPtr)24,out written)&&written.ToUInt64()==24;
+    }
     internal V3 Vec(ulong p) { byte[] b=Read(p,24);return new V3(BitConverter.ToDouble(b,0),BitConverter.ToDouble(b,8),BitConverter.ToDouble(b,16)); }
     internal string NameIndex(uint idx) {
         string text;if(names.TryGetValue(idx,out text))return text;
@@ -108,6 +116,7 @@ internal sealed class Engine:IDisposable {
     int energyObjects;string attributeStatus="",batteryStatus="";
     readonly HashSet<ulong> energyPtrs=new HashSet<ulong>();
     long nextEnergyDiscover;ulong energyPawn;
+    long nextTeammateRefresh;
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     static long NowMs(){return (long)(DateTime.UtcNow-Epoch).TotalMilliseconds;}
     Resource[] tracked=new Resource[0];int actorCount,levelCount,scanMs,filteredGathered,filteredHidden,filteredOpened,filteredEmpty,filteredUsed,filteredUnlocked;
@@ -116,6 +125,7 @@ internal sealed class Engine:IDisposable {
     internal string[] TechTrace=new string[0];
     internal string[] CatalogClasses=new string[0];internal int CatalogSeeded,CatalogManifest;
     internal string[] TechCatalog=new string[0];
+    internal Teammate[] Teammates=new Teammate[0];
     internal MapPoint[] SeededMap=new MapPoint[0];
     internal Poi[] MapPois=new Poi[0];
     internal MapRegion[] MapRegions=new MapRegion[0];
@@ -523,6 +533,62 @@ internal sealed class Engine:IDisposable {
         }
         throw new InvalidOperationException("等待进入存档 / 角色生成");
     }
+    void RefreshTeammates(V3 player) {
+        List<Teammate> found=new List<Teammate>();
+        foreach(ulong o in r.AllObjects()) {
+            if(o<65536||o==pawn)continue;
+            ulong cp=r.Q(o+16);string cn;
+            try{cn=r.ClassName(cp);}catch{continue;}
+            if(cn!="BP_Character_01_C")continue;
+            string nm=r.Name(o);
+            if(nm.StartsWith("Default__",StringComparison.Ordinal))continue;
+            int psOff,ctOff;
+            if(!r.Props(cp).TryGetValue("PlayerState",out psOff))continue;
+            ulong ps=r.Q(o+(ulong)psOff);
+            if(ps<65536)continue; // no player state => cinematic / NPC puppet
+            string controllerName="",stateName="";
+            if(r.Props(cp).TryGetValue("Controller",out ctOff)) {
+                ulong ct=r.Q(o+(ulong)ctOff);
+                if(ct>65536)controllerName=r.Name(ct);
+            }
+            stateName=r.Name(ps);
+            ulong root=r.Q(o+(ulong)rootOffset);
+            if(root<65536)continue;
+            V3 pos=r.Vec(root+0x220);
+            if(!pos.Valid||pos.Length<1)continue;
+            string name=ReadPlayerName(ps);
+            found.Add(new Teammate{Pawn=o,Root=root,Position=pos,Distance=(pos-player).Length/100,Name=name,Controller=controllerName,PlayerState=stateName});
+        }
+        Teammates=found.OrderBy(t=>t.Distance).ToArray();
+    }
+    string ReadPlayerName(ulong ps) {
+        try {
+            ulong cp=r.Q(ps+16);int off;
+            if(!r.Props(cp).TryGetValue("PlayerNamePrivate",out off))return "队友";
+            ulong data=r.Q(ps+(ulong)off);int len=r.I(ps+(ulong)off+8);
+            if(data<65536||len<=0||len>64)return "队友";
+            string text=Encoding.Unicode.GetString(r.Read(data,(len-1)*2));
+            return string.IsNullOrEmpty(text)?"队友":text;
+        } catch { return "队友"; }
+    }
+    internal string TeleportTo(Teammate target) {
+        if(r==null)Attach();
+        if(target==null||target.Pawn<65536)throw new InvalidDataException("目标不存在");
+        ulong root=r.Q(target.Pawn+(ulong)rootOffset);
+        if(root<65536)throw new InvalidDataException("目标根组件无效");
+        V3 pos=r.Vec(root+0x220);
+        if(!pos.Valid)throw new InvalidDataException("目标坐标无效");
+        return TeleportTo(pos);
+    }
+    internal string TeleportTo(V3 pos) {
+        if(r==null)Attach();
+        ulong myRoot=r.Q(pawn+(ulong)rootOffset);
+        if(myRoot<65536)throw new InvalidDataException("本地根组件无效");
+        V3 above=new V3(pos.X,pos.Y,pos.Z+250);
+        if(!r.WVec3(myRoot+0x220,above))throw new InvalidDataException("写入坐标失败");
+        Files.Log("teleport -> "+above.X.ToString("0")+","+above.Y.ToString("0")+","+above.Z.ToString("0"));
+        return "已传送到 "+(above.X/100).ToString("0.0")+", "+(above.Y/100).ToString("0.0")+", "+(above.Z/100).ToString("0.0")+" m";
+    }
     void DiscoverStorages() {
         List<StorageRef> found=new List<StorageRef>();
         foreach(ulong o in r.AllObjects()) {
@@ -865,8 +931,9 @@ internal sealed class Engine:IDisposable {
                 UpdateAttributes(s,now);
                 UpdateBattery(s,now);
                 if(forceScan||now>=nextScan) { forceScan=false;Scan(s,player);nextScan=clock.ElapsedMilliseconds+2000;nextUpdate=0; }
+                try{if(now>=nextTeammateRefresh){RefreshTeammates(player);nextTeammateRefresh=now+3000;}}catch(Exception te){Files.Log("teammates: "+te.Message);}
                 if(now>=nextUpdate) { resources=UpdateResources(player);nextUpdate=clock.ElapsedMilliseconds+100; }
-                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUsed=filteredUsed,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+                if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Teammates=Teammates,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUsed=filteredUsed,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
                 lastError="";Thread.Sleep(15);
             } catch(Exception e) {
                 Latest=new Frame{Status=e.Message};if(lastError!=e.Message){Files.Log(e.ToString());lastError=e.Message;}
@@ -881,7 +948,8 @@ internal sealed class Engine:IDisposable {
         Attach();Settings s=getSettings();Camera c=ReadCamera();V3 p=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);Scan(s,p);
         long now=NowMs();
         UpdateBackpack(s,now);UpdateAttributes(s,now);UpdateBattery(s,now);
-        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUsed=filteredUsed,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
+        try{RefreshTeammates(p);}catch{}
+        return new Frame { Camera=c,Player=p,Resources=UpdateResources(p),Teammates=Teammates,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUsed=filteredUsed,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
     }
     public void Dispose() {stop=true;if(thread!=null){thread.Join(3000);}else{if(r!=null)r.Dispose();}}
 }

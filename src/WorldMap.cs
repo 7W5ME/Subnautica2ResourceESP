@@ -18,9 +18,15 @@ internal sealed class WorldMap:Control {
     readonly List<V3> trail=new List<V3>();
     readonly HashSet<string> hiddenPoiCategories=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string,RectangleF> poiLegendHits=new Dictionary<string,RectangleF>(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<ulong,RectangleF> teammateHitsByPawn=new Dictionary<ulong,RectangleF>();
     readonly Font titleFont,bodyFont,smallFont;
     float zoom=1f,panX,panY;
     bool followPlayer=true,showSeeded=true,showLoaded=true,showPois=true,showRegions=true;
+    internal bool ShowTeammates {
+        get { return showTeammates; }
+        set { showTeammates=value;Invalidate(); }
+    }
+    bool showTeammates=true;
     RectangleF world=new RectangleF(-50000,-50000,100000,100000);
     int worldCount=-1;
     bool dragging;
@@ -185,6 +191,7 @@ internal sealed class WorldMap:Control {
         if(showLoaded)loaded=DrawLoaded(g,area,scale,cx,cy,settings);
         if(showPois)pois=DrawPois(g,area,scale,cx,cy);
         DrawTrail(g,area,scale,cx,cy);
+        if(showTeammates)DrawTeammates(g,area,scale,cx,cy);else if(teammateHitsByPawn.Count>0)teammateHitsByPawn.Clear();
         DrawPlayer(g,area,scale,cx,cy);
         g.Restore(state);
         DrawHud(g,area,scale,cx,cy,settings,seeded,loaded,pois);
@@ -388,6 +395,25 @@ internal sealed class WorldMap:Control {
         }
     }
 
+    void DrawTeammates(Graphics g,RectangleF area,float scale,float cx,float cy){
+        Frame frame=engine.Latest;if(frame==null||frame.Teammates==null||frame.Teammates.Length==0){if(teammateHitsByPawn.Count>0)teammateHitsByPawn.Clear();return;}
+        teammateHitsByPawn.Clear();
+        foreach(Teammate mate in frame.Teammates) {
+            PointF p=Project(mate.Position,area,scale,cx,cy);
+            if(p.X<area.Left-16||p.X>area.Right+16||p.Y<area.Top-16||p.Y>area.Bottom+16)continue;
+            using(Pen ring=new Pen(Color.FromArgb(130,255,170,90),1.6f))
+            using(Pen outline=new Pen(Color.FromArgb(235,10,14,20),3f))
+            using(Brush fill=new SolidBrush(Color.FromArgb(246,255,205,120)))
+            using(Brush text=new SolidBrush(Color.FromArgb(235,255,224,160))) {
+                g.DrawEllipse(outline,p.X-9,p.Y-9,18,18);
+                g.FillEllipse(fill,p.X-8,p.Y-8,16,16);
+                g.DrawEllipse(ring,p.X-8,p.Y-8,16,16);
+                g.DrawString(string.IsNullOrEmpty(mate.Name)?"队友":mate.Name,bodyFont,text,p.X+11,p.Y-9);
+            }
+            teammateHitsByPawn[mate.Pawn]=new RectangleF(p.X-12,p.Y-12,24,24);
+        }
+    }
+
     void DrawPlayer(Graphics g,RectangleF area,float scale,float cx,float cy){
         Frame frame=engine.Latest;
         if(frame==null||!frame.Player.Valid){
@@ -580,6 +606,33 @@ internal sealed class WorldMap:Control {
     }
     void ClearHover(){if(hoverText.Length>0){hoverText="";Invalidate();}}
     protected override void OnMouseUp(MouseEventArgs e){dragging=false;base.OnMouseUp(e);}
+    protected override void OnMouseClick(MouseEventArgs e){
+        base.OnMouseClick(e);
+        if(e.Button!=MouseButtons.Right)return;
+        RectangleF area=MapArea();UpdateWorld(false);
+        float scale=FitScale(area)*zoom;if(scale<=0)return;
+        float cx,cy;Center(area,out cx,out cy);
+        Frame frame=engine.Latest;
+        // right-click on teammate marker => teleport to teammate
+        foreach(Teammate mate in frame==null?new Teammate[0]:(frame.Teammates??new Teammate[0])) {
+            RectangleF hit;
+            if(teammateHitsByPawn.TryGetValue(mate.Pawn,out hit)&&hit.Contains(e.Location)) {
+                try {
+                    string result=engine.TeleportTo(mate);
+                    MessageBox.Show(this,result,"传送",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                } catch(Exception te){MessageBox.Show(this,"传送失败："+te.Message,"传送",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+                return;
+            }
+        }
+        // otherwise teleport to clicked map position (player Z preserved)
+        double wx=cx+(e.X-area.Left-area.Width/2)/scale;
+        double wy=cy-(e.Y-area.Top-area.Height/2)/scale;
+        double z=frame!=null&&frame.Player.Valid?frame.Player.Z:0;
+        try {
+            string result=engine.TeleportTo(new V3(wx,wy,z));
+            MessageBox.Show(this,result,"传送",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        } catch(Exception te){MessageBox.Show(this,"传送失败："+te.Message,"传送",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    }
     protected override void OnMouseWheel(MouseEventArgs e){
         base.OnMouseWheel(e);
         RectangleF area=MapArea();UpdateWorld(false);

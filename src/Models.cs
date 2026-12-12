@@ -100,6 +100,10 @@ internal class Resource {
     public ulong Actor,Root,Class; public int Index; public V3 Position;
     public string ClassName,Label,Category; public double Distance;
 }
+internal class Teammate {
+    public ulong Pawn,Root; public V3 Position; public double Distance;
+    public string Name,Controller,PlayerState;
+}
 internal class MapPoint {
     public V3 Position;
     public string ClassName,Label,Category;
@@ -130,6 +134,7 @@ internal class InventoryInfo {
 internal class Frame {
     public DateTime Time=DateTime.UtcNow; public Camera Camera; public V3 Player;
     public Resource[] Resources=new Resource[0]; public int Actors,Levels,ScanMs,FilteredGathered,FilteredHidden,FilteredOpened,FilteredEmpty,FilteredUsed,FilteredUnlocked,UnlockedBlueprints;
+    public Teammate[] Teammates=new Teammate[0];
     public int BackpackCapacity,BackpackContainerCapacity,BackpackTarget;
     public string BackpackStatus="";
     public float PlayerHealth,PlayerMaxHealth,PlayerOxygen,PlayerMaxOxygen,PlayerFood,PlayerWater;
