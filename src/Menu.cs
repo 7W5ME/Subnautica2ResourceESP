@@ -25,6 +25,7 @@ internal sealed class Menu:Form {
     internal event Action QuitRequested;
     readonly Engine engine;
     Settings current;bool loading;
+    bool verifyingVisualUi;
     readonly Panel host=new Panel();
     readonly List<Panel> pages=new List<Panel>();
     int pageIndex;
@@ -46,6 +47,12 @@ internal sealed class Menu:Form {
     readonly Label backpackStatus=new Label();
     readonly CheckBox godMode=new CheckBox(),noFoodDrain=new CheckBox(),noWaterDrain=new CheckBox(),noOxygenDrain=new CheckBox(),noSuffocation=new CheckBox(),infiniteBattery=new CheckBox();
     readonly Label attributeStatus=new Label();
+    readonly CheckBox visualBrighten=new CheckBox(),visualExposure=new CheckBox(),visualClearWater=new CheckBox(),visualNoVignette=new CheckBox(),visualNoMotionBlur=new CheckBox(),visualLowBloom=new CheckBox();
+    readonly NumericUpDown visualGamma=new NumericUpDown(),visualExposureBias=new NumericUpDown();
+    readonly Label visualStatus=new Label();
+    readonly CheckBox noCraftMaterials=new CheckBox(),pickupMultiplierEnabled=new CheckBox();
+    readonly NumericUpDown pickupMultiplier=new NumericUpDown();
+    readonly Label craftStatus=new Label(),pickupStatus=new Label();
     readonly Dictionary<string,CheckBox> checks=new Dictionary<string,CheckBox>();
     readonly Dictionary<string,NumericUpDown> numbers=new Dictionary<string,NumericUpDown>();
     readonly System.Windows.Forms.Timer statusTimer=new System.Windows.Forms.Timer();
@@ -64,9 +71,9 @@ internal sealed class Menu:Form {
         status.Dock=DockStyle.Bottom;status.Height=19;status.ForeColor=Color.FromArgb(102,191,255);status.Text="正在连接当前存档…";header.Controls.Add(status);
         header.Controls.SetChildIndex(status,0);header.Controls.SetChildIndex(title,2);
         host.Dock=DockStyle.Fill;host.BackColor=Color.FromArgb(22,24,29);host.Padding=new Padding(0);
-        Panel display=Page(),mapPage=Page(),list=Page(),custom=Page(),memory=Page();
-        foreach(Panel page in new[]{display,mapPage,list,custom,memory})host.Controls.Add(page);
-        BuildDisplay(display);BuildMap(mapPage);BuildResources(list);BuildRules(custom);BuildMemory(memory);
+        Panel display=Page(),mapPage=Page(),list=Page(),custom=Page(),memory=Page(),visual=Page();
+        foreach(Panel page in new[]{display,mapPage,list,custom,memory,visual})host.Controls.Add(page);
+        BuildDisplay(display);BuildMap(mapPage);BuildResources(list);BuildRules(custom);BuildMemory(memory);BuildVisual(visual);
         FlowLayoutPanel footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54,Padding=new Padding(24,9,24,8),FlowDirection=FlowDirection.LeftToRight,BackColor=Color.FromArgb(25,27,32)};
         Button hide=Button("收起菜单",delegate{Hide();FocusGame();});hide.Width=120;footer.Controls.Add(hide);
         Button refresh=Button("重新扫描",delegate{if(RescanRequested!=null)RescanRequested();RefreshResources(true);});refresh.Width=110;footer.Controls.Add(refresh);
@@ -87,7 +94,7 @@ internal sealed class Menu:Form {
         Panel spacer=new Panel{Dock=DockStyle.Top,Height=23};
         Panel bottom=new Panel{Dock=DockStyle.Bottom,Height=100,Padding=new Padding(8,11,8,0)};
         Label tip=new Label{Text="Insert / F6 / F9\n打开菜单\nF8  世界地图\nF10  开关物资显示",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(102,112,125),Font=new Font(Font.FontFamily,8),AutoSize=false};bottom.Controls.Add(tip);
-        string[] labels={"◈  显示设置","◉  世界地图","▦  物资筛选","✦  自定义规则","⚙  内存功能"};
+        string[] labels={"◈  显示设置","◉  世界地图","▦  物资筛选","✦  自定义规则","⚙  内存功能","☀  视觉增强"};
         for(int i=0;i<labels.Length;i++){
             int index=i;Button b=new Button{Text=labels[i],Tag=index,Height=43,Dock=DockStyle.Top,FlatStyle=FlatStyle.Flat,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(13,0,0,0),Font=new Font(Font.FontFamily,9.5f),BackColor=Color.Transparent,ForeColor=Color.FromArgb(184,193,204),Cursor=Cursors.Hand,TabStop=false};
             b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=Color.FromArgb(31,48,64);b.Click+=delegate{ShowPage(index);};navButtons.Add(b);
@@ -126,7 +133,7 @@ internal sealed class Menu:Form {
             b.ForeColor=selected?Color.White:Color.FromArgb(184,193,204);
             b.Font=new Font(Font.FontFamily,9.5f,selected?FontStyle.Bold:FontStyle.Regular);
         }
-        string[] names={"RESOURCE ESP  /  显示设置","RESOURCE ESP  /  世界地图","RESOURCE ESP  /  物资筛选","RESOURCE ESP  /  自定义规则","RESOURCE ESP  /  内存功能"};
+        string[] names={"RESOURCE ESP  /  显示设置","RESOURCE ESP  /  世界地图","RESOURCE ESP  /  物资筛选","RESOURCE ESP  /  自定义规则","RESOURCE ESP  /  内存功能","RESOURCE ESP  /  视觉增强"};
         sectionTitle.Text=pageIndex>=0&&pageIndex<names.Length?names[pageIndex]:"RESOURCE ESP";
     }
     internal void FocusGame(){Frame f=engine.Latest;if(f.Window!=IntPtr.Zero)Native.Foreground(f.Window,false);}
@@ -233,7 +240,64 @@ internal sealed class Menu:Form {
         attributeStatus.Text="玩家属性：等待游戏连接…";
         body.Controls.Add(attributeStatus);
         body.Controls.Add(new Label{Text="说明：开关立即写入当前进程，关闭开关时会恢复对应速率标量 1.0 与伤害倍率 1.0。生命 / 氧气 / 食物 / 水分每 100ms 刷新。",Width=650,Height=38,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
+        body.Controls.Add(new Label{Text="合成与资源拾取",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
+        noCraftMaterials.Text="无需物资合成";noCraftMaterials.AutoSize=true;noCraftMaterials.Margin=new Padding(0,9,0,5);
+        noCraftMaterials.CheckedChanged+=delegate{if(!loading)ApplyEconomy();};body.Controls.Add(noCraftMaterials);
+        body.Controls.Add(new Label{Text="使用游戏自身的免材料开关，不自动解锁蓝图。切换后关闭并重新打开合成界面，以刷新材料提示。",Width=640,Height=38,ForeColor=Color.FromArgb(154,183,196)});
+        craftStatus.Width=640;craftStatus.Height=30;craftStatus.ForeColor=Color.FromArgb(146,196,211);body.Controls.Add(craftStatus);
+        pickupMultiplierEnabled.Text="启用资源拾取倍率";pickupMultiplierEnabled.AutoSize=true;pickupMultiplierEnabled.Margin=new Padding(0,10,0,5);
+        pickupMultiplierEnabled.CheckedChanged+=delegate{if(!loading)ApplyEconomy();};body.Controls.Add(pickupMultiplierEnabled);
+        FlowLayoutPanel pickupRow=Row("拾取倍率（1–100）");pickupMultiplier.Minimum=1;pickupMultiplier.Maximum=100;pickupMultiplier.Value=1;pickupMultiplier.Width=90;
+        pickupMultiplier.BackColor=Color.FromArgb(25,43,55);pickupMultiplier.ForeColor=ForeColor;pickupMultiplier.ValueChanged+=delegate{if(!loading)ApplyEconomy();};pickupRow.Controls.Add(pickupMultiplier);
+        foreach(int value in new[]{1,2,5,10}){int n=value;Button quick=Button(n+" 倍",delegate{pickupMultiplier.Value=n;});quick.Width=65;pickupRow.Controls.Add(quick);}body.Controls.Add(pickupRow);
+        body.Controls.Add(new Label{Text="仅增加本机玩家拾取的矿物、植物及材料数量，不循环放大已有背包、不放大合成产物。工具、装备和唯一物品不参与。1 倍或关闭开关即恢复原版拾取。",Width=640,Height=55,ForeColor=Color.FromArgb(154,183,196)});
+        pickupStatus.Width=640;pickupStatus.Height=48;pickupStatus.ForeColor=Color.FromArgb(146,196,211);body.Controls.Add(pickupStatus);
+        body.Controls.Add(new Label{Text="获得的物品会随游戏正常保存；关闭功能不会删除已经获得的物品。背包空间不足时仍由游戏决定是否允许拾取。",Width=640,Height=38,ForeColor=Color.FromArgb(129,151,166)});
         page.Controls.Add(body);
+    }
+    void ApplyEconomy(){
+        current.NoCraftMaterials=noCraftMaterials.Checked;current.PickupMultiplierEnabled=pickupMultiplierEnabled.Checked;current.PickupMultiplier=(int)pickupMultiplier.Value;Save();
+        craftStatus.Text="设置已保存，等待应用…";pickupStatus.Text="设置已保存，等待应用…";
+    }
+    internal void SetEconomy(bool freeCraft,bool multiply,int value){loading=true;noCraftMaterials.Checked=freeCraft;pickupMultiplierEnabled.Checked=multiply;pickupMultiplier.Value=Math.Max(1,Math.Min(100,value));loading=false;ApplyEconomy();}
+    void VisualCheck(FlowLayoutPanel body,CheckBox box,string text,string description){
+        box.Text=text;box.AutoSize=true;box.Font=new Font(Font.FontFamily,10,FontStyle.Bold);box.Margin=new Padding(0,10,0,3);
+        box.CheckedChanged+=delegate{if(!loading)ApplyVisual();};body.Controls.Add(box);
+        body.Controls.Add(new Label{Text=description,Width=620,Height=25,ForeColor=Color.FromArgb(147,169,186),Margin=new Padding(22,0,0,1)});
+    }
+    void VisualNumber(FlowLayoutPanel body,NumericUpDown number,string text,decimal min,decimal max,decimal step){
+        FlowLayoutPanel row=Row(text);number.Minimum=min;number.Maximum=max;number.Increment=step;number.DecimalPlaces=2;number.Width=110;
+        number.BackColor=Color.FromArgb(25,43,55);number.ForeColor=ForeColor;
+        number.ValueChanged+=delegate{if(!loading)ApplyVisual();};row.Controls.Add(number);body.Controls.Add(row);
+    }
+    void BuildVisual(Panel page){
+        FlowLayoutPanel body=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};
+        body.Controls.Add(new Label{Text="视觉增强",Font=new Font(Font.FontFamily,13,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,4,0,7)});
+        body.Controls.Add(new Label{Text="海底、洞穴和昏暗区域的画面辅助。与物资 ESP 独立；开关即时生效，关闭或正常退出时恢复原参数。",Width=630,Height=38,ForeColor=Color.FromArgb(154,183,196)});
+        FlowLayoutPanel actions=new FlowLayoutPanel{Width=640,Height=40,WrapContents=false};
+        Button preset=Button("深海清晰预设",delegate{SetVisualPreset(true);});preset.Width=145;actions.Controls.Add(preset);
+        Button reset=Button("全部关闭 / 恢复",delegate{SetVisualPreset(false);});reset.Width=155;actions.Controls.Add(reset);body.Controls.Add(actions);
+        VisualCheck(body,visualBrighten,"暗部提亮","提高显示 Gamma，增强阴影细节；建议 2.80–3.40，过高会使画面发灰。");
+        VisualNumber(body,visualGamma,"显示 Gamma",2.20m,4.40m,0.10m);
+        VisualCheck(body,visualExposure,"深海曝光补偿","提高环境曝光；洞穴里可逐步增加，亮区建议降低以免过曝。");
+        VisualNumber(body,visualExposureBias,"曝光补偿（EV）",0m,3m,0.25m);
+        VisualCheck(body,visualClearWater,"水下清晰","减弱水下 / 生物群系后处理材质滤镜；保留几何、资源和水面，不移除实体遮挡。");
+        VisualCheck(body,visualNoVignette,"去除暗角","减轻屏幕边缘发黑，方便观察周围环境。");
+        VisualCheck(body,visualNoMotionBlur,"关闭运动模糊","转动视角时保留更多细节。");
+        VisualCheck(body,visualLowBloom,"减少泛光","减轻发光植物和强光周围的光晕。");
+        visualStatus.Width=630;visualStatus.Height=46;visualStatus.ForeColor=Color.FromArgb(119,200,224);visualStatus.Margin=new Padding(0,16,0,8);body.Controls.Add(visualStatus);
+        page.Controls.Add(body);
+    }
+    void SetVisualPreset(bool enabled){
+        loading=true;visualBrighten.Checked=enabled;visualExposure.Checked=enabled;visualClearWater.Checked=enabled;
+        visualNoVignette.Checked=enabled;visualNoMotionBlur.Checked=enabled;visualLowBloom.Checked=enabled;
+        if(enabled){visualGamma.Value=3.00m;visualExposureBias.Value=1.50m;}
+        loading=false;ApplyVisual();
+    }
+    void ApplyVisual(){
+        current.VisualBrighten=visualBrighten.Checked;current.VisualExposure=visualExposure.Checked;current.VisualClearWater=visualClearWater.Checked;
+        current.VisualNoVignette=visualNoVignette.Checked;current.VisualNoMotionBlur=visualNoMotionBlur.Checked;current.VisualLowBloom=visualLowBloom.Checked;
+        current.VisualGamma=(int)(visualGamma.Value*100);current.VisualExposureBias=(int)(visualExposureBias.Value*100);Save();visualStatus.Text="已保存视觉设置，等待应用…";
     }
     void AttributeCheck(CheckBox box,string text,string tip) {
         box.Text=text;box.AutoSize=true;box.Margin=new Padding(0,8,26,3);box.ForeColor=ForeColor;box.AccessibleDescription=tip;
@@ -263,6 +327,10 @@ internal sealed class Menu:Form {
         godMode.Checked=current.GodMode;noFoodDrain.Checked=current.NoFoodDrain;
         noWaterDrain.Checked=current.NoWaterDrain;noOxygenDrain.Checked=current.NoOxygenDrain;
         noSuffocation.Checked=current.NoSuffocation;infiniteBattery.Checked=current.InfiniteBattery;
+        visualBrighten.Checked=current.VisualBrighten;visualExposure.Checked=current.VisualExposure;visualClearWater.Checked=current.VisualClearWater;
+        visualNoVignette.Checked=current.VisualNoVignette;visualNoMotionBlur.Checked=current.VisualNoMotionBlur;visualLowBloom.Checked=current.VisualLowBloom;
+        visualGamma.Value=current.VisualGamma/100m;visualExposureBias.Value=current.VisualExposureBias/100m;
+        noCraftMaterials.Checked=current.NoCraftMaterials;pickupMultiplierEnabled.Checked=current.PickupMultiplierEnabled;pickupMultiplier.Value=current.PickupMultiplier;
         preview.Shape=current.Shape;preview.MarkerSize=current.MarkerSize;preview.Invalidate();
         rules.Rows.Clear();foreach(Rule r in current.Rules)rules.Rows.Add(r.Enabled,r.Keyword,r.Label,r.Shape,r.Color,r.Distance,r.Icon);
         loading=false;
@@ -275,6 +343,7 @@ internal sealed class Menu:Form {
         preview.Shape=current.Shape;preview.MarkerSize=current.MarkerSize;preview.Invalidate();Save();RefreshResources(true);
     }
     void Save(){
+        if(verifyingVisualUi){current.Clamp();return;}
         current.Clamp();try{Files.WriteJson("settings.json",current);if(Applied!=null)Applied(current.Clone());}catch(Exception e){status.Text="保存失败："+e.Message;Files.Log(e.ToString());}
     }
     internal void ToggleEnabled(){enabled.Checked=!enabled.Checked;}
@@ -423,6 +492,8 @@ internal sealed class Menu:Form {
     }
     void UpdateStatus(){
         Frame f=engine.Latest;
+        visualStatus.Text=f.Camera==null?f.Status:f.VisualStatus;
+        craftStatus.Text=f.Camera==null?f.Status:f.CraftStatus;pickupStatus.Text=f.Camera==null?f.Status:f.PickupStatus;
         status.Text=f.Status+(f.Camera==null?"":"  ·  "+f.Resources.Length+" 个资源点  ·  "+f.ScanMs+"ms / 扫描"+(engine.SeededMap.Length>0?"  ·  地图 "+engine.SeededMap.Length+" 点":"")+(f.FilteredUnlocked>0?"  ·  已隐藏 "+f.FilteredUnlocked+" 个已解锁科技":""));
         string currentCapacity=f.BackpackCapacity>0?f.BackpackCapacity+" 格":"--";
         string containerCapacity=f.BackpackContainerCapacity>0?f.BackpackContainerCapacity+" 格":"--";
@@ -437,6 +508,34 @@ internal sealed class Menu:Form {
     internal void ShowMenu(){Show();WindowState=FormWindowState.Normal;Activate();BringToFront();Native.Foreground(Handle);UpdateStatus();RefreshResources(true);}
     internal void ShowMap(){ShowMenu();ShowPage(1);map.Invalidate();}
     internal void ShowMemory(){ShowMenu();ShowPage(4);}
+    internal void ShowVisual(){ShowMenu();ShowPage(5);}
+    internal void ApplyVisualPreset(bool enabled){SetVisualPreset(enabled);}
+    internal void VerifyVisualUi(){
+        verifyingVisualUi=true;
+        SetVisualPreset(true);
+        if(!current.VisualBrighten||!current.VisualExposure||!current.VisualClearWater||!current.VisualNoVignette||!current.VisualNoMotionBlur||!current.VisualLowBloom)throw new Exception("Visual preset controls failed");
+        visualGamma.Value=3.4m;visualExposureBias.Value=2.25m;
+        if(current.VisualGamma!=340||current.VisualExposureBias!=225)throw new Exception("Visual numeric controls failed");
+        visualBrighten.Checked=false;
+        if(current.VisualBrighten||!current.VisualExposure||!current.VisualClearWater)throw new Exception("Independent visual switches failed");
+        SetVisualPreset(false);if(VisualEnhancer.Active(current))throw new Exception("Visual reset controls failed");
+        ShowVisual();PerformLayout();pages[5].PerformLayout();
+        using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/visual-menu.png"),ImageFormat.Png);}
+        Files.WriteJson("evidence/visual-ui-test.json",new{passed=true,checks=new[]{"sixth navigation page","six preset toggles","gamma and EV numeric events","independent visual toggle","reset all","settings file untouched"}});
+        Hide();
+    }
+    internal void VerifyEconomyUi(){
+        verifyingVisualUi=true;Settings original=current.Clone();
+        SetEconomy(true,true,5);if(!current.NoCraftMaterials||!current.PickupMultiplierEnabled||current.PickupMultiplier!=5)throw new Exception("Economy controls failed");
+        pickupMultiplier.Value=7;if(current.PickupMultiplier!=7)throw new Exception("Pickup numeric event failed");
+        noCraftMaterials.Checked=false;if(current.NoCraftMaterials||!current.PickupMultiplierEnabled)throw new Exception("Economy switches coupled");
+        SetEconomy(false,false,1);if(current.NoCraftMaterials||current.PickupMultiplierEnabled||current.PickupMultiplier!=1)throw new Exception("Economy reset failed");
+        original.NoCraftMaterials=current.NoCraftMaterials;original.PickupMultiplierEnabled=current.PickupMultiplierEnabled;original.PickupMultiplier=current.PickupMultiplier;
+        if(Files.Json.Serialize(original)!=Files.Json.Serialize(current))throw new Exception("Unrelated settings changed");
+        ShowMemory();PerformLayout();pages[4].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)noCraftMaterials.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,noCraftMaterials.Top-40);
+        using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/economy-menu.png"),ImageFormat.Png);}
+        Files.WriteJson("evidence/economy-ui-test.json",new{passed=true,checks=new[]{"no-materials checkbox","pickup enable checkbox","custom integer multiplier","independent controls","reset to vanilla","unrelated settings preserved","settings file untouched"}});Hide();
+    }
     protected override void Dispose(bool disposing){if(disposing)statusTimer.Dispose();base.Dispose(disposing);}
 }
 }

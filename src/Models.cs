@@ -28,6 +28,10 @@ public class Settings {
     public int BackpackCapacity=0;
     public bool BackpackAutoApply=false;
     public bool GodMode=false,NoFoodDrain=false,NoWaterDrain=false,NoOxygenDrain=false,NoSuffocation=false,InfiniteBattery=false;
+    public bool VisualBrighten=false,VisualExposure=false,VisualClearWater=false,VisualNoVignette=false,VisualNoMotionBlur=false,VisualLowBloom=false;
+    public int VisualGamma=300,VisualExposureBias=150;
+    public bool NoCraftMaterials=false,PickupMultiplierEnabled=false;
+    public int PickupMultiplier=1;
     public List<string> HiddenForms=new List<string>();
     public List<string> KnownResourceClasses=new List<string>();
     public List<string> HiddenClasses=new List<string>();
@@ -37,6 +41,8 @@ public class Settings {
         FontSize=Math.Max(8,Math.Min(24,FontSize)); Opacity=Math.Max(20,Math.Min(100,Opacity));
         MaxMarkers=Math.Max(1,Math.Min(500,MaxMarkers)); RefreshMs=Math.Max(16,Math.Min(100,RefreshMs));
         BackpackCapacity=Math.Max(0,Math.Min(500,BackpackCapacity));
+        VisualGamma=Math.Max(220,Math.Min(440,VisualGamma));VisualExposureBias=Math.Max(0,Math.Min(300,VisualExposureBias));
+        PickupMultiplier=Math.Max(1,Math.Min(100,PickupMultiplier));
         if(Shape!="点" && Shape!="菱形" && Shape!="图标") Shape="菱形";
         if(Rules==null) Rules=new List<Rule>(); if(HiddenClasses==null) HiddenClasses=new List<string>();
         if(HiddenForms==null)HiddenForms=new List<string>();if(KnownResourceClasses==null)KnownResourceClasses=new List<string>();
@@ -142,6 +148,11 @@ internal class Frame {
     public bool GodMode,NoFoodDrain,NoWaterDrain,NoOxygenDrain,NoSuffocation,InfiniteBattery;
     public int EnergyObjects;
     public string AttributeStatus="",BatteryStatus="";
+    public string VisualStatus="视觉增强未启用";
+    public int VisualTargets,VisualWrites,VisualFailures;
+    public string CraftStatus="免材料合成未启用",PickupStatus="拾取倍率未启用";
+    public int PickupHits,PickupLastBefore,PickupLastAfter,PickupResourceTypes;
+    public bool CraftApplied,PickupApplied;
     public string Status="等待游戏"; public int Pid; public IntPtr Window;
 }
 internal static class TechFilter {

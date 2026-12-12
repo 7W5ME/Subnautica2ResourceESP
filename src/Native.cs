@@ -18,6 +18,17 @@ internal static class Native {
     [DllImport("kernel32.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool ReadProcessMemory(IntPtr process, IntPtr address, byte[] buffer, UIntPtr size, out UIntPtr read);
     [DllImport("kernel32.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] internal static extern bool WriteProcessMemory(IntPtr process, IntPtr address, byte[] buffer, UIntPtr size, out UIntPtr written);
     [DllImport("kernel32.dll")] internal static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern IntPtr VirtualAllocEx(IntPtr process,IntPtr address,UIntPtr size,uint allocation,uint protect);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool VirtualFreeEx(IntPtr process,IntPtr address,UIntPtr size,uint type);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool VirtualProtectEx(IntPtr process,IntPtr address,UIntPtr size,uint protect,out uint old);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool FlushInstructionCache(IntPtr process,IntPtr address,UIntPtr size);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern IntPtr OpenThread(uint access,bool inherit,uint id);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern uint SuspendThread(IntPtr thread);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern uint ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool GetThreadContext(IntPtr thread,IntPtr context);
+    [StructLayout(LayoutKind.Sequential)] internal struct THREADENTRY {internal uint Size,Usage,Id,Owner;internal int BasePriority,DeltaPriority;internal uint Flags;}
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool Thread32First(IntPtr snapshot,ref THREADENTRY entry);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool Thread32Next(IntPtr snapshot,ref THREADENTRY entry);
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentProcessId();
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] internal static extern IntPtr GetModuleHandleW(string name);
