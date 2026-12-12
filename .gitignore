@@ -3,6 +3,7 @@ ResourceESP.exe
 *.exe
 *.pdb
 *.obj
+dist/
 
 # Runtime state and local configuration
 settings.json

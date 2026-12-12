@@ -4,6 +4,18 @@ Subnautica 2（UE 5.7）物资 ESP  / 外置叠加层。读取游戏进程中的
 
 本项目为外部程序，不修改游戏文件，不注入 DLL。支持游戏版本 `0.2.0.2-142521`，并保留 `0.2.0.1-141370` 的布局。
 
+## 下载即用（无需编译）
+
+**[下载最新 Windows x64 完整程序包](https://github.com/7W5ME/Subnautica2ResourceESP/releases/latest)**，选择发布附件中名称为 `Subnautica2ResourceESP-*-win-x64.zip` 的文件，**不要选择 GitHub 自动生成的 Source code**。
+
+1. 将完整 ZIP 解压到可写文件夹，保留 `data`、`docs` 和启动脚本，不要直接在压缩包里运行。
+2. 启动游戏并进入存档，双击解压目录中的 `启动物资ESP.cmd`，确认管理员启动。
+3. 按 `Insert` / `F6` / `F9` / `Home` 开关菜单；`F8` 打开地图。正常退出使用菜单“退出 ESP”或 `stop.ps1`。
+
+完整包包含 `ResourceESP.exe`、启动 / 停止脚本、地图数据、说明及许可证；不包含开发者的配置、日志、存档或调试数据。发布页同时提供单独的 EXE 和 SHA-256 校验文件；首次使用建议下载完整 ZIP。
+
+v2.3 包含视觉增强、无需物资合成与 1–100 倍材料拾取。拾取倍率已修正为游戏原生入包流程，并经用户确认左键拾取可用；详见 [使用说明](docs/USAGE.zh-CN.md)。
+
 ![物资菜单](docs/screenshot-menu.png)
 
 ![世界地图](docs/screenshot-map.png)
@@ -55,6 +67,8 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 ```
 
 `build.ps1` 以脚本所在目录为根目录，编译 `src\*.cs`，生成单文件 `ResourceESP.exe`。无需 Visual Studio、NuGet 或联网。非管理员构建会给出警告，`launch.ps1` 提权后会重新设置高完整性标签。
+
+维护者可在构建后运行 `package.ps1 -Version v2.3 -SourceCommit <40位提交ID>`，生成完整 ZIP、独立 EXE、SHA-256 校验文件和构建清单。脚本在独立目录执行三项回归测试，只有全部通过才生成 ZIP；`dist/` 为本地发布产物，不提交到源码历史，通过 GitHub Releases 分发。
 
 ## 运行
 
