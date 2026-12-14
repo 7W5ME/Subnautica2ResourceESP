@@ -180,9 +180,11 @@ internal static class Program {
         Assert(!EconomyFeatures.ResourceEligible("DA_SurvivalMultiTool_ItemType","ItemType.Equippable.Tool.Knife",true,false),"tools excluded");
         Assert(!EconomyFeatures.ResourceEligible("DA_QuestCrystal_ItemType","ItemType.Mineral",false,true),"unique items excluded");
         Settings move=new Settings();Assert(move.MoveSpeedPercent==100&&move.DashDistanceMeters==10,"movement defaults");move.MoveSpeedPercent=9999;move.DashDistanceMeters=999;move.Clamp();Assert(move.MoveSpeedPercent==1000&&move.DashDistanceMeters==100,"movement clamp high");move.MoveSpeedPercent=-5;move.DashDistanceMeters=0;move.Clamp();Assert(move.MoveSpeedPercent==10&&move.DashDistanceMeters==1,"movement clamp low");
-        Assert(Math.Abs(MovementFeatures.TargetDuration(4,5000)-0.4)<0.0001,"dash duration formula matches vanilla 4m/0.4s");
+        Assert(Math.Abs(MovementFeatures.AccelerationFor(8.65,5000)-5000)<0.5,"dash calibration baseline");
+        Assert(Math.Abs(MovementFeatures.AccelerationFor(25,5000)-11768)<3,"dash calibration 25m");
+        double dash100=MovementFeatures.AccelerationFor(100,5000);Assert(dash100>35000&&dash100<37000,"dash calibration 100m");
         Assert(Math.Abs(MovementFeatures.BaselineMeters(0.4,5000)-4)<0.0001,"dash baseline distance");
-        Files.WriteJson("evidence/movement-selftest.json",new{passed=true,checks=new[]{"movement defaults disabled / 1x / 10m","speed percent clamp 10..1000","dash meters clamp 1..100","dash duration formula sqrt(2D/a)","vanilla dash baseline 4m at 0.4s / 5000cm/s2"}});
+        Files.WriteJson("evidence/movement-selftest.json",new{passed=true,checks=new[]{"movement defaults disabled / 1x / 10m","speed percent clamp 10..1000","dash meters clamp 1..100","dash calibration 5000->8.65m / 19500->46.6m","dash 25m maps to ~11768 cm/s2","dash 100m maps to ~35992 cm/s2"}});
         Files.WriteJson("evidence/economy-selftest.json",new{passed=true,checks=new[]{"default disabled and 1x","multiplier bounds 1..100","minerals allowed","flora allowed","crafted intermediates excluded","equipment excluded","unique items excluded"}});
         using(Bitmap image=new Bitmap(640,130,PixelFormat.Format32bppPArgb))using(Graphics g=Graphics.FromImage(image)){
             g.Clear(Color.FromArgb(15,29,39));string[] shapes={"点","菱形","图标"};string[] cats={"metal","mineral","plant","tech","organic"};
