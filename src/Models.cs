@@ -32,6 +32,8 @@ public class Settings {
     public int VisualGamma=300,VisualExposureBias=150;
     public bool NoCraftMaterials=false,PickupMultiplierEnabled=false;
     public int PickupMultiplier=1;
+    public bool CustomMoveSpeedEnabled=false,CustomDashDistanceEnabled=false;
+    public int MoveSpeedPercent=100,DashDistanceMeters=10;
     public List<string> HiddenForms=new List<string>();
     public List<string> KnownResourceClasses=new List<string>();
     public List<string> HiddenClasses=new List<string>();
@@ -43,6 +45,7 @@ public class Settings {
         BackpackCapacity=Math.Max(0,Math.Min(500,BackpackCapacity));
         VisualGamma=Math.Max(220,Math.Min(440,VisualGamma));VisualExposureBias=Math.Max(0,Math.Min(300,VisualExposureBias));
         PickupMultiplier=Math.Max(1,Math.Min(100,PickupMultiplier));
+        MoveSpeedPercent=Math.Max(10,Math.Min(1000,MoveSpeedPercent));DashDistanceMeters=Math.Max(1,Math.Min(100,DashDistanceMeters));
         if(Shape!="点" && Shape!="菱形" && Shape!="图标") Shape="菱形";
         if(Rules==null) Rules=new List<Rule>(); if(HiddenClasses==null) HiddenClasses=new List<string>();
         if(HiddenForms==null)HiddenForms=new List<string>();if(KnownResourceClasses==null)KnownResourceClasses=new List<string>();
@@ -153,6 +156,9 @@ internal class Frame {
     public string CraftStatus="免材料合成未启用",PickupStatus="拾取倍率未启用";
     public int PickupHits,PickupLastBefore,PickupLastAfter,PickupResourceTypes;
     public bool CraftApplied,PickupApplied;
+    public string MovementStatus="移动与冲刺未启用";
+    public bool MoveSpeedApplied,DashDistanceApplied;
+    public int MovementTargets;
     public string Status="等待游戏"; public int Pid; public IntPtr Window;
 }
 internal static class TechFilter {

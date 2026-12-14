@@ -53,6 +53,9 @@ internal sealed class Menu:Form {
     readonly CheckBox noCraftMaterials=new CheckBox(),pickupMultiplierEnabled=new CheckBox();
     readonly NumericUpDown pickupMultiplier=new NumericUpDown();
     readonly Label craftStatus=new Label(),pickupStatus=new Label();
+    readonly CheckBox customMoveSpeed=new CheckBox(),customDashDistance=new CheckBox();
+    readonly NumericUpDown moveSpeed=new NumericUpDown(),dashDistance=new NumericUpDown();
+    readonly Label movementStatus=new Label();
     readonly Dictionary<string,CheckBox> checks=new Dictionary<string,CheckBox>();
     readonly Dictionary<string,NumericUpDown> numbers=new Dictionary<string,NumericUpDown>();
     readonly System.Windows.Forms.Timer statusTimer=new System.Windows.Forms.Timer();
@@ -240,6 +243,7 @@ internal sealed class Menu:Form {
         attributeStatus.Text="玩家属性：等待游戏连接…";
         body.Controls.Add(attributeStatus);
         body.Controls.Add(new Label{Text="说明：开关立即写入当前进程，关闭开关时会恢复对应速率标量 1.0 与伤害倍率 1.0。生命 / 氧气 / 食物 / 水分每 100ms 刷新。",Width=650,Height=38,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
+        BuildMovement(body);
         body.Controls.Add(new Label{Text="合成与资源拾取",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
         noCraftMaterials.Text="无需物资合成";noCraftMaterials.AutoSize=true;noCraftMaterials.Margin=new Padding(0,9,0,5);
         noCraftMaterials.CheckedChanged+=delegate{if(!loading)ApplyEconomy();};body.Controls.Add(noCraftMaterials);
@@ -260,6 +264,32 @@ internal sealed class Menu:Form {
         craftStatus.Text="设置已保存，等待应用…";pickupStatus.Text="设置已保存，等待应用…";
     }
     internal void SetEconomy(bool freeCraft,bool multiply,int value){loading=true;noCraftMaterials.Checked=freeCraft;pickupMultiplierEnabled.Checked=multiply;pickupMultiplier.Value=Math.Max(1,Math.Min(100,value));loading=false;ApplyEconomy();}
+    void BuildMovement(FlowLayoutPanel body){
+        body.Controls.Add(new Label{Text="移动与冲刺",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
+        customMoveSpeed.Text="启用自定义移动速度";customMoveSpeed.AutoSize=true;customMoveSpeed.Margin=new Padding(0,9,0,5);
+        customMoveSpeed.CheckedChanged+=delegate{if(!loading)ApplyMovement();};body.Controls.Add(customMoveSpeed);
+        FlowLayoutPanel speedRow=Row("移动速度倍率");moveSpeed.Minimum=0.10m;moveSpeed.Maximum=10m;moveSpeed.DecimalPlaces=2;moveSpeed.Increment=0.10m;moveSpeed.Value=1m;moveSpeed.Width=95;
+        moveSpeed.BackColor=Color.FromArgb(25,43,55);moveSpeed.ForeColor=ForeColor;moveSpeed.ValueChanged+=delegate{if(!loading)ApplyMovement();};speedRow.Controls.Add(moveSpeed);
+        foreach(int percent in new[]{100,150,200,300}){int n=percent;Button quick=Button((n/100m).ToString("0.##")+" 倍",delegate{moveSpeed.Value=n/100m;});quick.Width=72;speedRow.Controls.Add(quick);}body.Controls.Add(speedRow);
+        body.Controls.Add(new Label{Text="1.00 倍为原有速度，可设置 0.10–10.00 倍。只调整当前玩家，关闭后恢复启用前的速度。",Width=640,Height=38,ForeColor=Color.FromArgb(154,183,196)});
+        customDashDistance.Text="启用自定义冲刺距离";customDashDistance.AutoSize=true;customDashDistance.Margin=new Padding(0,9,0,5);
+        customDashDistance.CheckedChanged+=delegate{if(!loading)ApplyMovement();};body.Controls.Add(customDashDistance);
+        FlowLayoutPanel dashRow=Row("冲刺距离（米）");dashDistance.Minimum=1;dashDistance.Maximum=100;dashDistance.Increment=1;dashDistance.Value=10;dashDistance.Width=95;
+        dashDistance.BackColor=Color.FromArgb(25,43,55);dashDistance.ForeColor=ForeColor;dashDistance.ValueChanged+=delegate{if(!loading)ApplyMovement();};dashRow.Controls.Add(dashDistance);
+        foreach(int meters in new[]{5,10,20,50}){int n=meters;Button quick=Button(n+" 米",delegate{dashDistance.Value=n;});quick.Width=72;dashRow.Controls.Add(quick);}body.Controls.Add(dashRow);
+        body.Controls.Add(new Label{Text="设置单次冲刺的目标距离，范围 1–100 米。实际位移受地形和碰撞影响；关闭后恢复启用前的参数。",Width=640,Height=38,ForeColor=Color.FromArgb(154,183,196)});
+        Button reset=Button("关闭并恢复移动 / 冲刺",delegate{SetMovement(false,100,false,10);});reset.Width=210;body.Controls.Add(reset);
+        movementStatus.Width=640;movementStatus.Height=48;movementStatus.ForeColor=Color.FromArgb(146,196,211);movementStatus.Text="移动与冲刺：等待游戏连接…";body.Controls.Add(movementStatus);
+    }
+    void ApplyMovement(){
+        current.CustomMoveSpeedEnabled=customMoveSpeed.Checked;current.MoveSpeedPercent=(int)(moveSpeed.Value*100m);
+        current.CustomDashDistanceEnabled=customDashDistance.Checked;current.DashDistanceMeters=(int)dashDistance.Value;
+        Save();movementStatus.Text="设置已保存，等待应用…";
+    }
+    internal void SetMovement(bool speedEnabled,int speedPercent,bool dashEnabled,int meters){
+        loading=true;customMoveSpeed.Checked=speedEnabled;moveSpeed.Value=Math.Max(10,Math.Min(1000,speedPercent))/100m;
+        customDashDistance.Checked=dashEnabled;dashDistance.Value=Math.Max(1,Math.Min(100,meters));loading=false;ApplyMovement();
+    }
     void VisualCheck(FlowLayoutPanel body,CheckBox box,string text,string description){
         box.Text=text;box.AutoSize=true;box.Font=new Font(Font.FontFamily,10,FontStyle.Bold);box.Margin=new Padding(0,10,0,3);
         box.CheckedChanged+=delegate{if(!loading)ApplyVisual();};body.Controls.Add(box);
@@ -331,6 +361,8 @@ internal sealed class Menu:Form {
         visualNoVignette.Checked=current.VisualNoVignette;visualNoMotionBlur.Checked=current.VisualNoMotionBlur;visualLowBloom.Checked=current.VisualLowBloom;
         visualGamma.Value=current.VisualGamma/100m;visualExposureBias.Value=current.VisualExposureBias/100m;
         noCraftMaterials.Checked=current.NoCraftMaterials;pickupMultiplierEnabled.Checked=current.PickupMultiplierEnabled;pickupMultiplier.Value=current.PickupMultiplier;
+        customMoveSpeed.Checked=current.CustomMoveSpeedEnabled;moveSpeed.Value=Math.Max(10,Math.Min(1000,current.MoveSpeedPercent))/100m;
+        customDashDistance.Checked=current.CustomDashDistanceEnabled;dashDistance.Value=Math.Max(1,Math.Min(100,current.DashDistanceMeters));
         preview.Shape=current.Shape;preview.MarkerSize=current.MarkerSize;preview.Invalidate();
         rules.Rows.Clear();foreach(Rule r in current.Rules)rules.Rows.Add(r.Enabled,r.Keyword,r.Label,r.Shape,r.Color,r.Distance,r.Icon);
         loading=false;
@@ -494,6 +526,7 @@ internal sealed class Menu:Form {
         Frame f=engine.Latest;
         visualStatus.Text=f.Camera==null?f.Status:f.VisualStatus;
         craftStatus.Text=f.Camera==null?f.Status:f.CraftStatus;pickupStatus.Text=f.Camera==null?f.Status:f.PickupStatus;
+        movementStatus.Text=f.Camera==null?f.Status:f.MovementStatus;
         status.Text=f.Status+(f.Camera==null?"":"  ·  "+f.Resources.Length+" 个资源点  ·  "+f.ScanMs+"ms / 扫描"+(engine.SeededMap.Length>0?"  ·  地图 "+engine.SeededMap.Length+" 点":"")+(f.FilteredUnlocked>0?"  ·  已隐藏 "+f.FilteredUnlocked+" 个已解锁科技":""));
         string currentCapacity=f.BackpackCapacity>0?f.BackpackCapacity+" 格":"--";
         string containerCapacity=f.BackpackContainerCapacity>0?f.BackpackContainerCapacity+" 格":"--";
@@ -535,6 +568,25 @@ internal sealed class Menu:Form {
         ShowMemory();PerformLayout();pages[4].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)noCraftMaterials.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,noCraftMaterials.Top-40);
         using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/economy-menu.png"),ImageFormat.Png);}
         Files.WriteJson("evidence/economy-ui-test.json",new{passed=true,checks=new[]{"no-materials checkbox","pickup enable checkbox","custom integer multiplier","independent controls","reset to vanilla","unrelated settings preserved","settings file untouched"}});Hide();
+    }
+    internal void VerifyMovementUi(){
+        verifyingVisualUi=true;Settings original=current.Clone();
+        SetMovement(true,175,true,20);
+        if(!current.CustomMoveSpeedEnabled||current.MoveSpeedPercent!=175||!current.CustomDashDistanceEnabled||current.DashDistanceMeters!=20)throw new Exception("Movement controls failed");
+        moveSpeed.Value=2.35m;dashDistance.Value=37;
+        if(current.MoveSpeedPercent!=235||current.DashDistanceMeters!=37)throw new Exception("Movement numeric events failed");
+        customMoveSpeed.Checked=false;
+        if(current.CustomMoveSpeedEnabled||!current.CustomDashDistanceEnabled)throw new Exception("Movement switches coupled");
+        SetMovement(true,0,true,1000);
+        if(current.MoveSpeedPercent!=10||current.DashDistanceMeters!=100)throw new Exception("Movement bounds failed");
+        SetMovement(false,100,false,10);
+        if(current.CustomMoveSpeedEnabled||current.CustomDashDistanceEnabled||current.MoveSpeedPercent!=100||current.DashDistanceMeters!=10)throw new Exception("Movement reset failed");
+        original.CustomMoveSpeedEnabled=current.CustomMoveSpeedEnabled;original.MoveSpeedPercent=current.MoveSpeedPercent;
+        original.CustomDashDistanceEnabled=current.CustomDashDistanceEnabled;original.DashDistanceMeters=current.DashDistanceMeters;
+        if(Files.Json.Serialize(original)!=Files.Json.Serialize(current))throw new Exception("Unrelated movement settings changed");
+        ShowMemory();PerformLayout();pages[4].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)customMoveSpeed.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,customMoveSpeed.Top-40);
+        using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/movement-menu.png"),ImageFormat.Png);}
+        Files.WriteJson("evidence/movement-ui-test.json",new{passed=true,checks=new[]{"memory movement section","independent enable switches","speed percent/decimal conversion","dash distance meters","numeric change events","bounds","reset to original switches and default values","unrelated settings preserved","settings file untouched"}});Hide();
     }
     protected override void Dispose(bool disposing){if(disposing)statusTimer.Dispose();base.Dispose(disposing);}
 }

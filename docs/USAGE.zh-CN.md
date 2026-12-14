@@ -243,6 +243,30 @@ python work\Subnautica2ResourceESP-open\tools\verify_pickup_gain.py <游戏PID> 
 
 看到 `waiting_for_one_left_click_resource_pickup` 后，左键拾取一个材料，不进行丢弃、合成、消耗或背包转移。程序只读记录拾取前后的当前玩家库存，要求只有一次拾取事件、同一玩家 / 倍率、旧物品 ID 保留且实际单种材料增量等于倍率。结果写入 `evidence/pickup-gain-test.json`，原始记录为 `pickup-gain-before.json` / `pickup-gain-after.json`。退出码 0 表示完整倍率得到实测，1 表示结果未满足条件，2 表示等待超时、尚无实际拾取证据。原生成功次数相符但未达到倍率时单独标记 `partial_gain`，不记为完整通过。
 
+## 移动速度与冲刺距离（2026-12-14）
+
+菜单 → **内存功能** → **移动与冲刺**：
+
+- **自定义移动速度**：0.10–10.00 倍，1.00 倍为原版。写入本机角色 `UWEMovementAttributeSet.MaxWalkSpeed` / `MaxSwimSpeed` 的 base 与 current，同时同步 `UWECharacterMovementComponent` 的行走 / 游泳 / 蹲行速度副本。关闭后恢复启用前数值。
+- **自定义冲刺距离**：1–100 米。读取当前冲刺能力的 `Dash Acceleration`（实测原版 5000 cm/s²、`Dash Duration` 0.4 秒，约 4 米），按匀加速位移 `t = √(2 × 米 × 100 ÷ 加速度)` 换算持续时间后写入 `GA_FinsDash_C.Dash Duration`；不改动加速度和冷却。关闭或正常退出时恢复原持续时间。
+- 两项独立开关；只影响本机角色，不修改存档，也不影响其他玩家。联机时最终位移仍由游戏模拟与碰撞决定，斜坡、墙体和被击退会缩短实际距离。
+
+验证命令（项目目录）：
+
+```powershell
+.\ResourceESP.exe --self-test
+.\ResourceESP.exe --movement-ui-test
+Set-Content .\verify-movement.request verify
+```
+
+前两项验证冲刺距离换算式、参数上下界与菜单事件；`verify-movement.request` 由当前 ESP 真实写入 2 倍速度 / 10 米冲刺、读回并恢复，结果 `evidence/movement-live-test.json`。实测位移需在游戏内移动与冲刺，可用：
+
+```powershell
+python work\Subnautica2ResourceESP-open\tools\verify_move_travel.py <游戏PID> --seconds 25 --dash-target 10
+```
+
+执行后先直行游泳数秒，再冲刺一次；报告 `evidence/move-travel-test.json` 的持续速度与冲刺位移。写入 / 读回 / 恢复通过不等于实际位移已按目标生效。
+
 ## 退出与移除
 
 点击“退出 ESP”，或运行 `停止物资ESP.ps1`。退出后标记消失；本次任务未改写游戏安装文件或存档。退出程序后可删除本任务目录。
