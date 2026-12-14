@@ -130,7 +130,7 @@ internal sealed class Engine:IDisposable {
     long nextStorageDiscover;
     ulong backpackPtr,backpackClass,backpackPawn,backpackContainerField;int backpackMaxOffset,backpackId;
     int pendingCapacity,knownCapacity,knownContainerCapacity,knownTarget;string backpackStatus="";
-    long nextCapacityRead,nextCapacityAuto;
+    long nextCapacityRead;
     ulong healthSet,survivalSet;long nextAttributeDiscover,nextAttributeSync,nextBatterySync;
     bool godApplied,foodApplied,waterApplied,suffocationApplied;
     float playerHealth,playerMaxHealth,playerOxygen,playerMaxOxygen,playerFood,playerWater;
@@ -278,7 +278,6 @@ internal sealed class Engine:IDisposable {
             }
             nextCapacityRead=now+2000;
         }
-        if(knownTarget==0&&s!=null&&s.BackpackCapacity>0)knownTarget=s.BackpackCapacity;
         int request=Interlocked.Exchange(ref pendingCapacity,0);
         if(request>0) {
             try {
@@ -288,9 +287,6 @@ internal sealed class Engine:IDisposable {
             } catch(Exception e) {
                 backpackStatus=e.Message;Files.Log("capacity: "+e.Message);
             }
-        }
-        if(s!=null&&s.BackpackAutoApply&&s.BackpackCapacity>0&&knownCapacity>0&&(knownCapacity!=s.BackpackCapacity||(knownContainerCapacity>=0&&knownContainerCapacity!=s.BackpackCapacity))&&now>=nextCapacityAuto) {
-            pendingCapacity=s.BackpackCapacity;nextCapacityAuto=now+2000;
         }
     }
     static int PropOffset(Dictionary<string,int> props,string name,int fallback) {

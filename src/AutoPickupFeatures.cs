@@ -90,13 +90,20 @@ loop()
 log(""loaded v10"")
 ";
     readonly string cfgPath,statusPath;
-    bool lastEnabled;int lastMeters;string lastClasses="";long lastWrite,lastRead;
+    bool lastEnabled;int lastMeters;string lastClasses="";long lastWrite,lastRead,lastStatusSeen;
     internal string Status="自动摸鱼未启用";
     internal bool Applied;
     internal int Count;
     internal string CurrentTarget="";
     internal AutoPickupFeatures(){
         cfgPath=Files.PathOf("autofish.cfg");statusPath=Files.PathOf("autofish.status");
+    }
+    internal static void WriteConfig(Settings s){
+        try{
+            bool enabled=s.AutoPickupEnabled;int meters=Math.Max(3,Math.Min(300,s.AutoPickupMeters));
+            string classes=string.Join(",",s.AutoPickupClasses??new List<string>());
+            File.WriteAllText(Files.PathOf("autofish.cfg"),"enabled="+(enabled?1:0)+"\r\nmeters="+meters+"\r\nclasses="+classes+"\r\n",new System.Text.UTF8Encoding(false));
+        }catch{}
     }
     internal static bool Install(string gameExe,string baseDir){
         if(string.IsNullOrEmpty(gameExe))return false;
@@ -136,13 +143,16 @@ log(""loaded v10"")
                         else if(key=="target")target=value;
                     }
                     Count=count;CurrentTarget=target;
+                    lastStatusSeen=now;
                 }
             }catch{}
         }
         Applied=enabled;
-        Status=enabled
-            ?"游戏内脚本自动摸鱼 · 已抓 "+Count+" 条"+(string.IsNullOrEmpty(CurrentTarget)?"":" · 最近 "+CurrentTarget)
-            :"自动摸鱼已关闭";
+        Status=!enabled
+            ?"自动摸鱼已关闭"
+            :(now-lastStatusSeen>2500
+                ?"等待游戏内脚本 · 请按 Ctrl+R 加载（旧脚本可能仍在运行）"
+                :"游戏内脚本自动摸鱼 · 已抓 "+Count+" 条"+(string.IsNullOrEmpty(CurrentTarget)?"":" · 最近 "+CurrentTarget));
     }
     public void Dispose(){}
 }

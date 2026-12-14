@@ -43,7 +43,6 @@ public class Settings {
     public bool Metals=true,Minerals=true,Plants=false,Tech=true,Organic=false,Other=false;
     public bool Ores=true;
     public int BackpackCapacity=0;
-    public bool BackpackAutoApply=false;
     public bool GodMode=false,NoFoodDrain=false,NoWaterDrain=false,NoOxygenDrain=false,NoSuffocation=false,InfiniteBattery=false;
     public bool VisualBrighten=false,VisualExposure=false,VisualClearWater=false,VisualNoVignette=false,VisualNoMotionBlur=false,VisualLowBloom=false;
     public int VisualGamma=300,VisualExposureBias=150;
