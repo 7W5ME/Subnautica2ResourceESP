@@ -95,7 +95,7 @@ def main():
         ordered = sorted(values)
         return ordered[min(len(ordered) - 1, int(q * (len(ordered) - 1)))]
 
-    steady = [v for _, v in speeds if 50 <= v <= 1000]
+    steady = [v for _, v in speeds if 50 <= v <= 1350]
     walking = {"median_cm_s": quantile(steady, 0.5), "p90_cm_s": quantile(steady, 0.9),
                "median_m_s": quantile(steady, 0.5) / 100}
 
@@ -103,7 +103,7 @@ def main():
     # doubled sprint swim stays at or below 1000 cm/s).
     bursts, current = [], None
     for t, v in speeds:
-        if v >= 1200:
+        if v >= 1400:
             if current is None:
                 current = {"start": t, "peak": v, "last": t}
             else:

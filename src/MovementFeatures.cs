@@ -15,7 +15,7 @@ internal sealed class MovementFeatures:IDisposable {
     sealed class DashRef {
         internal ulong Object,Class;internal int Index;
         internal int DurationOffset,AccelerationOffset;
-        internal double Duration,Acceleration;internal string Name;
+        internal double Duration,OriginalDuration,Acceleration;internal string Name;
     }
     sealed class Entry {
         internal ulong Address;internal bool Pair;internal float Base,Current;internal bool Applied;
@@ -28,6 +28,7 @@ internal sealed class MovementFeatures:IDisposable {
     readonly List<DashRef> dashes=new List<DashRef>();
     readonly Dictionary<string,Entry> floats=new Dictionary<string,Entry>();
     readonly Dictionary<string,DoubleEntry> doubles=new Dictionary<string,DoubleEntry>();
+    readonly Dictionary<string,double> baselines=new Dictionary<string,double>();
     ulong movementComponent;int compWalk,compSwim,compCrouch;bool compResolved;
     long nextDiscover,nextUpdate;
     bool speedApplied,dashApplied;
@@ -61,8 +62,12 @@ internal sealed class MovementFeatures:IDisposable {
             else if(cn.IndexOf("Dash",StringComparison.OrdinalIgnoreCase)>=0&&cn.EndsWith("_C",StringComparison.Ordinal)){
                 Dictionary<string,int> props=r.Props(cp);int dur,acc;
                 if(!props.TryGetValue("Dash Duration",out dur)||!props.TryGetValue("Dash Acceleration",out acc))continue;
+                double duration=D(r,o+(ulong)dur);
+                string key=o.ToString("X")+"B";
+                double original;
+                if(!baselines.TryGetValue(key,out original))baselines[key]=original=duration;
                 dashes.Add(new DashRef{Object=o,Class=cp,Index=r.I(o+12),DurationOffset=dur,AccelerationOffset=acc,
-                    Duration=D(r,o+(ulong)dur),Acceleration=D(r,o+(ulong)acc),Name=cn});
+                    Duration=duration,OriginalDuration=original,Acceleration=D(r,o+(ulong)acc),Name=cn});
             }
         }
         if(movementComponent>65536){
@@ -140,10 +145,9 @@ internal sealed class MovementFeatures:IDisposable {
         if(now<nextUpdate)return;nextUpdate=now+100;
         bool wantSpeed=s.CustomMoveSpeedEnabled&&s.MoveSpeedPercent!=100;
         bool wantDash=s.CustomDashDistanceEnabled;
-        if(!wantSpeed&&!wantDash){
-            RestoreFloats();RestoreDoubles();speedApplied=dashApplied=false;
-            Status="移动与冲刺已关闭 · 原参数已恢复";return;
-        }
+        if(!wantSpeed)RestoreFloats();
+        if(!wantDash)RestoreDoubles();
+        if(!wantSpeed&&!wantDash){speedApplied=dashApplied=false;Status="移动与冲刺已关闭 · 原参数已恢复";return;}
         if(pawn<65536){Status="等待本机角色";return;}
         if(now>=nextDiscover||(sets.Count==0&&wantSpeed)||(dashes.Count==0&&wantDash)){Discover(pawn);nextDiscover=now+3000;}
         try{
@@ -152,7 +156,7 @@ internal sealed class MovementFeatures:IDisposable {
             List<string> parts=new List<string>();
             if(wantSpeed)parts.Add("移动 "+(s.MoveSpeedPercent/100.0).ToString("0.##")+" 倍");
             if(wantDash){
-                double baseMeters=dashes.Count>0?BaselineMeters(dashes[0].Duration,dashes[0].Acceleration):0;
+                double baseMeters=dashes.Count>0?BaselineMeters(dashes[0].OriginalDuration,dashes[0].Acceleration):0;
                 parts.Add("冲刺 "+s.DashDistanceMeters+" 米"+(baseMeters>0?"（原版约 "+baseMeters.ToString("0.##")+" 米）":""));
             }
             Status=string.Join(" · ",parts.ToArray())+" · "+Targets+" 个参数对象"+(speedApplied&&wantSpeed?" · 速度已写入":"")+(dashApplied&&wantDash?" · 冲刺已写入":"");
