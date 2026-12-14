@@ -95,21 +95,23 @@ def main():
         ordered = sorted(values)
         return ordered[min(len(ordered) - 1, int(q * (len(ordered) - 1)))]
 
-    steady = [v for _, v in speeds if 50 <= v <= 700]
+    steady = [v for _, v in speeds if 50 <= v <= 1000]
     walking = {"median_cm_s": quantile(steady, 0.5), "p90_cm_s": quantile(steady, 0.9),
                "median_m_s": quantile(steady, 0.5) / 100}
 
-    # A dash is a short burst far above walk/swim speed (vanilla peak ~2000 cm/s).
+    # A dash is a short burst far above walk/swim speed (vanilla peak ~2000 cm/s;
+    # doubled sprint swim stays at or below 1000 cm/s).
     bursts, current = [], None
     for t, v in speeds:
-        if v >= 800:
+        if v >= 1200:
             if current is None:
                 current = {"start": t, "peak": v, "last": t}
             else:
                 current["peak"] = max(current["peak"], v)
                 current["last"] = t
         elif current is not None:
-            if v < 300 and t - current["last"] > 0.12:
+            ended = v < max(300, current["peak"] * 0.35) and t - current["last"] > 0.12
+            if ended or t - current["start"] > 1.5:
                 bursts.append(current)
                 current = None
     if current is not None:
@@ -118,7 +120,7 @@ def main():
     if bursts:
         b = max(bursts, key=lambda q: q["peak"])
         start_pos = next((p for t, p in points if t >= b["start"]), None)
-        end_pos = next((p for t, p in reversed(points) if t <= b["last"] + 0.25), None)
+        end_pos = next((p for t, p in reversed(points) if t <= b["last"] + 0.15), None)
         distance = 0.0
         if start_pos and end_pos:
             distance = math.sqrt(sum((end_pos[i] - start_pos[i]) ** 2 for i in range(3))) / 100
