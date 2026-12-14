@@ -249,6 +249,7 @@ python work\Subnautica2ResourceESP-open\tools\verify_pickup_gain.py <游戏PID> 
 
 - **自定义移动速度**：0.10–10.00 倍，1.00 倍为原版。写入本机角色 `UWEMovementAttributeSet.MaxWalkSpeed` / `MaxSwimSpeed` 的 base 与 current，同时同步 `UWECharacterMovementComponent` 的行走 / 游泳 / 蹲行速度副本。关闭后恢复启用前数值。
 - **自定义冲刺距离**：1–100 米。实测该游戏冲刺位移由 `GA_FinsDash_C.Dash Acceleration` 驱动（改 `Dash Duration` / 时长倍率无效），且冲刺后的滑行会拉长总位移，因此按两条实测点拟合 `D = 8.65 × (a ÷ 5000)^1.24` 反算加速度写入；关闭或正常退出时恢复原加速度。实测：5000 → 约 8.7 米，11767 → 23.3 米，19500 → 约 47 米。
+- **冲刺无冷却**：清空冲刺能力实例上的 `CooldownGameplayEffectClass` 绑定（原冷却效果 `GE_FinsDash_Cooldown_C` 为 5 秒），可持续冲刺；不修改冷却效果数值本身，关闭或正常退出时恢复原绑定。
 - 冲刺实际距离受墙体、地形、入水/出水与按键时长影响；状态行显示标定基准与最近一次实测（`evidence/move-travel-test.json`）。
 - 两项独立开关；只影响本机角色，不修改存档，也不影响其他玩家。联机时最终位移仍由游戏模拟与碰撞决定，斜坡、墙体和被击退会缩短实际距离。
 

@@ -32,7 +32,7 @@ public class Settings {
     public int VisualGamma=300,VisualExposureBias=150;
     public bool NoCraftMaterials=false,PickupMultiplierEnabled=false;
     public int PickupMultiplier=1;
-    public bool CustomMoveSpeedEnabled=false,CustomDashDistanceEnabled=false;
+    public bool CustomMoveSpeedEnabled=false,CustomDashDistanceEnabled=false,CustomDashNoCooldown=false;
     public int MoveSpeedPercent=100,DashDistanceMeters=10;
     public List<string> HiddenForms=new List<string>();
     public List<string> KnownResourceClasses=new List<string>();
@@ -157,7 +157,7 @@ internal class Frame {
     public int PickupHits,PickupLastBefore,PickupLastAfter,PickupResourceTypes;
     public bool CraftApplied,PickupApplied;
     public string MovementStatus="移动与冲刺未启用";
-    public bool MoveSpeedApplied,DashDistanceApplied;
+    public bool MoveSpeedApplied,DashDistanceApplied,DashNoCooldownApplied;
     public int MovementTargets;
     public string Status="等待游戏"; public int Pid; public IntPtr Window;
 }

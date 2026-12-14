@@ -15,8 +15,11 @@ internal sealed class MovementFeatures:IDisposable {
     }
     sealed class DashRef {
         internal ulong Object,Class;internal int Index;
-        internal int DurationOffset,AccelerationOffset;
+        internal int DurationOffset,AccelerationOffset,CooldownOffset;
         internal double Duration,OriginalDuration,Acceleration,OriginalAcceleration;internal string Name;
+    }
+    sealed class PointerEntry {
+        internal ulong Address,Value;internal bool Applied;
     }
     sealed class Entry {
         internal ulong Address;internal bool Pair;internal float Base,Current;internal bool Applied;internal string Group;
@@ -34,13 +37,15 @@ internal sealed class MovementFeatures:IDisposable {
     readonly List<DashRef> dashes=new List<DashRef>();
     readonly Dictionary<string,Entry> floats=new Dictionary<string,Entry>();
     readonly Dictionary<string,DoubleEntry> doubles=new Dictionary<string,DoubleEntry>();
+    readonly Dictionary<string,PointerEntry> pointers=new Dictionary<string,PointerEntry>();
     readonly Dictionary<string,double> baselines=new Dictionary<string,double>();
     ulong movementComponent;int compWalk,compSwim,compCrouch;bool compResolved;
     long nextDiscover,nextUpdate;
-    bool speedApplied,dashApplied;
+    bool speedApplied,dashApplied,noCooldownApplied;
     internal string Status="移动与冲刺未启用";
     internal bool SpeedApplied{get{return speedApplied;}}
     internal bool DashApplied{get{return dashApplied;}}
+    internal bool NoCooldownApplied{get{return noCooldownApplied;}}
     internal int Targets{get{return sets.Count+dashes.Count;}}
     internal MovementFeatures(Reader reader){r=reader;}
     static long Now(){return DateTime.UtcNow.Ticks/TimeSpan.TicksPerMillisecond;}
@@ -80,7 +85,8 @@ internal sealed class MovementFeatures:IDisposable {
                 double originalDuration,originalAcceleration;
                 if(!baselines.TryGetValue(durationKey,out originalDuration))baselines[durationKey]=originalDuration=duration;
                 if(!baselines.TryGetValue(accelerationKey,out originalAcceleration))baselines[accelerationKey]=originalAcceleration=acceleration;
-                dashes.Add(new DashRef{Object=o,Class=cp,Index=r.I(o+12),DurationOffset=dur,AccelerationOffset=acc,
+                int cooldown;props.TryGetValue("CooldownGameplayEffectClass",out cooldown);
+                dashes.Add(new DashRef{Object=o,Class=cp,Index=r.I(o+12),DurationOffset=dur,AccelerationOffset=acc,CooldownOffset=cooldown,
                     Duration=duration,OriginalDuration=originalDuration,Acceleration=acceleration,OriginalAcceleration=originalAcceleration,Name=cn});
             }
         }
@@ -156,26 +162,50 @@ internal sealed class MovementFeatures:IDisposable {
             r.WBytes(e.Address,BitConverter.GetBytes(e.Value));e.Applied=false;
         }
     }
+    void ApplyNoCooldown(){
+        int applied=0;
+        foreach(DashRef dash in dashes.ToArray()){
+            if(!ValidDash(r,dash)||dash.CooldownOffset<=0)continue;
+            ulong address=dash.Object+(ulong)dash.CooldownOffset;
+            ulong current=r.Q(address);
+            string key=address.ToString("X")+"C";PointerEntry e;
+            if(current==0){if(pointers.TryGetValue(key,out e)&&e.Applied)applied++;continue;}
+            if(!pointers.TryGetValue(key,out e))pointers[key]=e=new PointerEntry{Address=address,Value=current};
+            if(!r.WBytes(address,BitConverter.GetBytes(0UL)))throw new InvalidOperationException("冲刺冷却写入失败");
+            e.Applied=true;applied++;
+        }
+        noCooldownApplied=applied>0;
+    }
+    void RestorePointers(){
+        foreach(PointerEntry e in pointers.Values){
+            if(!e.Applied)continue;
+            r.WBytes(e.Address,BitConverter.GetBytes(e.Value));e.Applied=false;
+        }
+    }
     internal void Update(Settings s,ulong pawn,long now){
         if(now<nextUpdate)return;nextUpdate=now+100;
         bool wantSpeed=s.CustomMoveSpeedEnabled&&s.MoveSpeedPercent!=100;
         bool wantDash=s.CustomDashDistanceEnabled;
+        bool wantNoCooldown=s.CustomDashNoCooldown;
         if(!wantSpeed)RestoreFloats("speed");
         if(!wantDash)RestoreDoubles();
-        if(!wantSpeed&&!wantDash){speedApplied=dashApplied=false;Status="移动与冲刺已关闭 · 原参数已恢复";return;}
+        if(!wantNoCooldown)RestorePointers();
+        if(!wantSpeed&&!wantDash&&!wantNoCooldown){speedApplied=dashApplied=noCooldownApplied=false;Status="移动与冲刺已关闭 · 原参数已恢复";return;}
         if(pawn<65536){Status="等待本机角色";return;}
         if(now>=nextDiscover||(sets.Count==0&&wantSpeed)||(dashes.Count==0&&wantDash)){Discover(pawn);nextDiscover=now+3000;}
         try{
             if(wantSpeed)ApplySpeed(s);else speedApplied=false;
             if(wantDash)ApplyDash(s);else dashApplied=false;
+            if(wantNoCooldown)ApplyNoCooldown();else noCooldownApplied=false;
             List<string> parts=new List<string>();
             if(wantSpeed)parts.Add("移动 "+(s.MoveSpeedPercent/100.0).ToString("0.##")+" 倍");
             if(wantDash)parts.Add("冲刺 "+s.DashDistanceMeters+" 米（原版实测约 "+BaseMeters.ToString("0.#")+" 米）");
-            Status=string.Join(" · ",parts.ToArray())+" · "+Targets+" 个参数对象"+(speedApplied&&wantSpeed?" · 速度已写入":"")+(dashApplied&&wantDash?" · 冲刺已写入":"");
+            if(wantNoCooldown)parts.Add("冲刺无冷却");
+            Status=string.Join(" · ",parts.ToArray())+" · "+Targets+" 个参数对象"+(speedApplied&&wantSpeed?" · 速度已写入":"")+(dashApplied&&wantDash?" · 冲刺已写入":"")+(noCooldownApplied&&wantNoCooldown?" · 冷却已清":"");
         }catch(Exception e){if(Status!=e.Message)Files.Log("movement: "+e.Message);Status=e.Message;}
     }
     internal object Verify(Settings saved,ulong pawn){
-        Settings off=saved.Clone();off.CustomMoveSpeedEnabled=false;off.CustomDashDistanceEnabled=false;
+        Settings off=saved.Clone();off.CustomMoveSpeedEnabled=false;off.CustomDashDistanceEnabled=false;off.CustomDashNoCooldown=false;
         nextUpdate=0;Update(off,pawn,Now());
         bool wasSpeed=speedApplied,wasDash=dashApplied;
         Settings on=off.Clone();on.CustomMoveSpeedEnabled=true;on.MoveSpeedPercent=200;
@@ -196,18 +226,27 @@ internal sealed class MovementFeatures:IDisposable {
             double expected=AccelerationFor(10,dash.OriginalAcceleration);
             if(expected>0&&Math.Abs(acceleration-expected)<0.01)dashRead=true;
         }
-        nextUpdate=0;Update(off,pawn,Now()+10000);
-        bool restored=true;
-        foreach(Entry e in floats.Values){
-            if(e.Pair){if(Math.Abs(F(r,e.Address)-e.Base)>0.5f||Math.Abs(F(r,e.Address+4)-e.Current)>0.5f)restored=false;}
-            else if(Math.Abs(F(r,e.Address)-e.Current)>0.5f)restored=false;
+        Settings noCd=off.Clone();noCd.CustomDashNoCooldown=true;
+        nextUpdate=0;Update(noCd,pawn,Now()+7000);
+        bool cooldownCleared=false;
+        foreach(DashRef dash in dashes.ToArray()){
+            if(!ValidDash(r,dash)||dash.CooldownOffset<=0)continue;
+            if(r.Q(dash.Object+(ulong)dash.CooldownOffset)==0)cooldownCleared=true;
         }
-        foreach(DoubleEntry e in doubles.Values)if(Math.Abs(D(r,e.Address)-e.Value)>0.0005)restored=false;
+        nextUpdate=0;Update(off,pawn,Now()+10000);
+        bool restored=true,restoredFloats=true,restoredDoubles=true,restoredPointers=true;
+        foreach(Entry e in floats.Values){
+            if(e.Pair){if(Math.Abs(F(r,e.Address)-e.Base)>0.5f||Math.Abs(F(r,e.Address+4)-e.Current)>0.5f){restored=false;restoredFloats=false;}}
+            else if(Math.Abs(F(r,e.Address)-e.Current)>0.5f){restored=false;restoredFloats=false;}
+        }
+        foreach(DoubleEntry e in doubles.Values)if(Math.Abs(D(r,e.Address)-e.Value)>0.0005){restored=false;restoredDoubles=false;}
+        foreach(PointerEntry e in pointers.Values)if(r.Q(e.Address)!=e.Value){restored=false;restoredPointers=false;}
         nextUpdate=0;Update(saved,pawn,Now()+15000);nextUpdate=0;nextDiscover=0;
-        return new{passed=speedRead&&dashRead&&restored,scope="live attribute/ability write, readback and restore; real walking speed and dash travel need in-game observation",
-            speed_readback=speedRead,dash_acceleration_readback=dashRead,restored=restored,walk_speed=walk,dash_acceleration=acceleration,
+        return new{passed=speedRead&&dashRead&&cooldownCleared&&restored,scope="live attribute/ability write, readback and restore; real walking speed and dash travel need in-game observation",
+            speed_readback=speedRead,dash_acceleration_readback=dashRead,no_cooldown_cleared=cooldownCleared,restored=restored,
+            restored_floats=restoredFloats,restored_doubles=restoredDoubles,restored_pointers=restoredPointers,walk_speed=walk,dash_acceleration=acceleration,
             sets=sets.Count,dashes=dashes.Count,previous=new{speed_applied=wasSpeed,dash_applied=wasDash}};
     }
-    public void Dispose(){try{RestoreFloats(null);RestoreDoubles();}finally{sets.Clear();dashes.Clear();}}
+    public void Dispose(){try{RestoreFloats(null);RestoreDoubles();RestorePointers();}finally{sets.Clear();dashes.Clear();}}
 }
 }

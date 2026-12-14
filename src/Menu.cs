@@ -53,7 +53,7 @@ internal sealed class Menu:Form {
     readonly CheckBox noCraftMaterials=new CheckBox(),pickupMultiplierEnabled=new CheckBox();
     readonly NumericUpDown pickupMultiplier=new NumericUpDown();
     readonly Label craftStatus=new Label(),pickupStatus=new Label();
-    readonly CheckBox customMoveSpeed=new CheckBox(),customDashDistance=new CheckBox();
+    readonly CheckBox customMoveSpeed=new CheckBox(),customDashDistance=new CheckBox(),dashNoCooldown=new CheckBox();
     readonly NumericUpDown moveSpeed=new NumericUpDown(),dashDistance=new NumericUpDown();
     readonly Label movementStatus=new Label();
     readonly Dictionary<string,CheckBox> checks=new Dictionary<string,CheckBox>();
@@ -278,17 +278,21 @@ internal sealed class Menu:Form {
         dashDistance.BackColor=Color.FromArgb(25,43,55);dashDistance.ForeColor=ForeColor;dashDistance.ValueChanged+=delegate{if(!loading)ApplyMovement();};dashRow.Controls.Add(dashDistance);
         foreach(int meters in new[]{5,10,20,50}){int n=meters;Button quick=Button(n+" 米",delegate{dashDistance.Value=n;});quick.Width=72;dashRow.Controls.Add(quick);}body.Controls.Add(dashRow);
         body.Controls.Add(new Label{Text="设置单次冲刺的目标距离，范围 1–100 米。实际位移受地形和碰撞影响；关闭后恢复启用前的参数。",Width=640,Height=38,ForeColor=Color.FromArgb(154,183,196)});
-        Button reset=Button("关闭并恢复移动 / 冲刺",delegate{SetMovement(false,100,false,10);});reset.Width=210;body.Controls.Add(reset);
+        dashNoCooldown.Text="冲刺无冷却";dashNoCooldown.AutoSize=true;dashNoCooldown.Margin=new Padding(0,9,0,3);
+        dashNoCooldown.CheckedChanged+=delegate{if(!loading)ApplyMovement();};body.Controls.Add(dashNoCooldown);
+        body.Controls.Add(new Label{Text="清空冲刺能力的冷却效果绑定，可连续冲刺；关闭或正常退出时恢复原冷却效果。不修改冷却时长数值本身。",Width=640,Height=38,ForeColor=Color.FromArgb(154,183,196)});
+        Button reset=Button("关闭并恢复移动 / 冲刺",delegate{SetMovement(false,100,false,10,false);});reset.Width=210;body.Controls.Add(reset);
         movementStatus.Width=640;movementStatus.Height=48;movementStatus.ForeColor=Color.FromArgb(146,196,211);movementStatus.Text="移动与冲刺：等待游戏连接…";body.Controls.Add(movementStatus);
     }
     void ApplyMovement(){
         current.CustomMoveSpeedEnabled=customMoveSpeed.Checked;current.MoveSpeedPercent=(int)(moveSpeed.Value*100m);
         current.CustomDashDistanceEnabled=customDashDistance.Checked;current.DashDistanceMeters=(int)dashDistance.Value;
+        current.CustomDashNoCooldown=dashNoCooldown.Checked;
         Save();movementStatus.Text="设置已保存，等待应用…";
     }
-    internal void SetMovement(bool speedEnabled,int speedPercent,bool dashEnabled,int meters){
+    internal void SetMovement(bool speedEnabled,int speedPercent,bool dashEnabled,int meters,bool noCooldown=false){
         loading=true;customMoveSpeed.Checked=speedEnabled;moveSpeed.Value=Math.Max(10,Math.Min(1000,speedPercent))/100m;
-        customDashDistance.Checked=dashEnabled;dashDistance.Value=Math.Max(1,Math.Min(100,meters));loading=false;ApplyMovement();
+        customDashDistance.Checked=dashEnabled;dashDistance.Value=Math.Max(1,Math.Min(100,meters));dashNoCooldown.Checked=noCooldown;loading=false;ApplyMovement();
     }
     void VisualCheck(FlowLayoutPanel body,CheckBox box,string text,string description){
         box.Text=text;box.AutoSize=true;box.Font=new Font(Font.FontFamily,10,FontStyle.Bold);box.Margin=new Padding(0,10,0,3);
@@ -363,6 +367,7 @@ internal sealed class Menu:Form {
         noCraftMaterials.Checked=current.NoCraftMaterials;pickupMultiplierEnabled.Checked=current.PickupMultiplierEnabled;pickupMultiplier.Value=current.PickupMultiplier;
         customMoveSpeed.Checked=current.CustomMoveSpeedEnabled;moveSpeed.Value=Math.Max(10,Math.Min(1000,current.MoveSpeedPercent))/100m;
         customDashDistance.Checked=current.CustomDashDistanceEnabled;dashDistance.Value=Math.Max(1,Math.Min(100,current.DashDistanceMeters));
+        dashNoCooldown.Checked=current.CustomDashNoCooldown;
         preview.Shape=current.Shape;preview.MarkerSize=current.MarkerSize;preview.Invalidate();
         rules.Rows.Clear();foreach(Rule r in current.Rules)rules.Rows.Add(r.Enabled,r.Keyword,r.Label,r.Shape,r.Color,r.Distance,r.Icon);
         loading=false;
@@ -571,22 +576,25 @@ internal sealed class Menu:Form {
     }
     internal void VerifyMovementUi(){
         verifyingVisualUi=true;Settings original=current.Clone();
-        SetMovement(true,175,true,20);
-        if(!current.CustomMoveSpeedEnabled||current.MoveSpeedPercent!=175||!current.CustomDashDistanceEnabled||current.DashDistanceMeters!=20)throw new Exception("Movement controls failed");
+        SetMovement(true,175,true,20,true);
+        if(!current.CustomMoveSpeedEnabled||current.MoveSpeedPercent!=175||!current.CustomDashDistanceEnabled||current.DashDistanceMeters!=20||!current.CustomDashNoCooldown)throw new Exception("Movement controls failed");
+        dashNoCooldown.Checked=false;
+        if(current.CustomDashNoCooldown||!current.CustomDashDistanceEnabled)throw new Exception("No-cooldown switch coupled");
         moveSpeed.Value=2.35m;dashDistance.Value=37;
         if(current.MoveSpeedPercent!=235||current.DashDistanceMeters!=37)throw new Exception("Movement numeric events failed");
         customMoveSpeed.Checked=false;
         if(current.CustomMoveSpeedEnabled||!current.CustomDashDistanceEnabled)throw new Exception("Movement switches coupled");
-        SetMovement(true,0,true,1000);
-        if(current.MoveSpeedPercent!=10||current.DashDistanceMeters!=100)throw new Exception("Movement bounds failed");
-        SetMovement(false,100,false,10);
-        if(current.CustomMoveSpeedEnabled||current.CustomDashDistanceEnabled||current.MoveSpeedPercent!=100||current.DashDistanceMeters!=10)throw new Exception("Movement reset failed");
+        SetMovement(true,0,true,1000,true);
+        if(current.MoveSpeedPercent!=10||current.DashDistanceMeters!=100||!current.CustomDashNoCooldown)throw new Exception("Movement bounds failed");
+        SetMovement(false,100,false,10,false);
+        if(current.CustomMoveSpeedEnabled||current.CustomDashDistanceEnabled||current.CustomDashNoCooldown||current.MoveSpeedPercent!=100||current.DashDistanceMeters!=10)throw new Exception("Movement reset failed");
         original.CustomMoveSpeedEnabled=current.CustomMoveSpeedEnabled;original.MoveSpeedPercent=current.MoveSpeedPercent;
         original.CustomDashDistanceEnabled=current.CustomDashDistanceEnabled;original.DashDistanceMeters=current.DashDistanceMeters;
+        original.CustomDashNoCooldown=current.CustomDashNoCooldown;
         if(Files.Json.Serialize(original)!=Files.Json.Serialize(current))throw new Exception("Unrelated movement settings changed");
         ShowMemory();PerformLayout();pages[4].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)customMoveSpeed.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,customMoveSpeed.Top-40);
         using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/movement-menu.png"),ImageFormat.Png);}
-        Files.WriteJson("evidence/movement-ui-test.json",new{passed=true,checks=new[]{"memory movement section","independent enable switches","speed percent/decimal conversion","dash distance meters","numeric change events","bounds","reset to original switches and default values","unrelated settings preserved","settings file untouched"}});Hide();
+        Files.WriteJson("evidence/movement-ui-test.json",new{passed=true,checks=new[]{"memory movement section","independent enable switches","speed percent/decimal conversion","dash distance meters","dash no-cooldown switch","numeric change events","bounds","reset to original switches and default values","unrelated settings preserved","settings file untouched"}});Hide();
     }
     protected override void Dispose(bool disposing){if(disposing)statusTimer.Dispose();base.Dispose(disposing);}
 }
