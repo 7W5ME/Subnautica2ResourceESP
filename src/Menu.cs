@@ -43,6 +43,7 @@ internal sealed class Menu:Form {
     readonly Dictionary<string,string> knownClasses=new Dictionary<string,string>();
     readonly Label selectionInfo=new Label();
     readonly NumericUpDown backpackCapacity=new NumericUpDown();
+    readonly CheckBox backpackEnabled=new CheckBox();
     readonly Label backpackStatus=new Label();
     int backpackPending;DateTime backpackPendingUntil;
     readonly CheckBox godMode=new CheckBox(),noFoodDrain=new CheckBox(),noWaterDrain=new CheckBox(),noOxygenDrain=new CheckBox(),noSuffocation=new CheckBox(),infiniteBattery=new CheckBox();
@@ -221,6 +222,9 @@ internal sealed class Menu:Form {
         backpackCapacity.Minimum=5;backpackCapacity.Maximum=500;backpackCapacity.Increment=5;backpackCapacity.Width=110;backpackCapacity.Height=29;
         backpackCapacity.BackColor=Color.FromArgb(25,43,55);backpackCapacity.ForeColor=ForeColor;backpackCapacity.Value=current.BackpackCapacity>0?Math.Max(5,Math.Min(500,current.BackpackCapacity)):23;
         row.Controls.Add(backpackCapacity);body.Controls.Add(row);
+        backpackEnabled.Text="启用自定义背包容量（关闭后恢复游戏原始容量）";backpackEnabled.AutoSize=true;backpackEnabled.ForeColor=ForeColor;backpackEnabled.Margin=new Padding(0,6,0,8);
+        backpackEnabled.CheckedChanged+=delegate{if(loading)return;if(backpackEnabled.Checked)ApplyBackpackCapacity((int)backpackCapacity.Value);else DisableBackpackCapacity();};
+        body.Controls.Add(backpackEnabled);
         FlowLayoutPanel actions=new FlowLayoutPanel{Width=650,Height=42,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0,2,0,4)};
         Button apply=Button("应用容量",delegate{ApplyBackpackCapacity((int)backpackCapacity.Value);});apply.Width=106;actions.Controls.Add(apply);
         Button read=Button("读取当前",delegate{Frame f=engine.Latest;backpackPending=0;int live=Math.Max(f.BackpackCapacity,f.BackpackContainerCapacity);if(live>0)backpackCapacity.Value=Math.Max(5,Math.Min(500,live));backpackStatus.Text="当前容量 "+(live>0?live+" 格":"读取中")+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);});read.Width=96;actions.Controls.Add(read);
@@ -230,7 +234,7 @@ internal sealed class Menu:Form {
         body.Controls.Add(actions);
         backpackStatus.Width=650;backpackStatus.Height=48;backpackStatus.ForeColor=Color.FromArgb(146,196,211);backpackStatus.Text="当前容量：读取中…";
         body.Controls.Add(backpackStatus);
-        body.Controls.Add(new Label{Text="说明：初始背包 23 格，游戏内升级后会更大；这里默认显示当前实际容量。只有点“应用容量”才会写入，关闭菜单或重进存档不再自动改写。设置过大时背包窗口可能超出屏幕。",Width=650,Height=52,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
+        body.Controls.Add(new Label{Text="说明：初始背包 23 格，游戏内升级后会更大；输入框显示当前实际容量。打开开关后写入自定义容量并保持；关闭开关立即恢复游戏原始容量。设置过大时背包窗口可能超出屏幕。",Width=650,Height=52,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
         body.Controls.Add(new Label{Text="玩家属性",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
         body.Controls.Add(new Label{Text="运行时锁定玩家属性，不修改存档。无敌会清零全部伤害倍率并把生命钉在上限；无消耗饱食度/饥渴会把食物与水分保持满值；无消耗氧气把氧气钉在上限，不窒息保持氧气不低于 1；工具无限电量会轮询全部存活电池与工具并顶满。",Width=650,Height=52,ForeColor=Color.FromArgb(154,183,196)});
         FlowLayoutPanel attrRow1=new FlowLayoutPanel{Width=650,Height=36,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0,2,0,0)};
@@ -410,11 +414,19 @@ internal sealed class Menu:Form {
         attributeStatus.Text="已保存属性开关，等待游戏线程写入…";
     }
     void ApplyBackpackCapacity(int value){
-        current.BackpackCapacity=value;
+        current.BackpackCapacity=value;current.BackpackEnabled=true;
+        if(!backpackEnabled.Checked){loading=true;backpackEnabled.Checked=true;loading=false;}
         Save();
         backpackPending=value;backpackPendingUntil=DateTime.UtcNow.AddSeconds(5);
         engine.RequestBackpackCapacity(value);
-        backpackStatus.Text="已请求写入 "+value+" 格，等待游戏线程…";
+        backpackStatus.Text="已启用 · 正在写入 "+value+" 格…";
+    }
+    void DisableBackpackCapacity(){
+        current.BackpackEnabled=false;
+        backpackPending=0;
+        Save();
+        engine.RequestBackpackRestore();
+        backpackStatus.Text="已关闭 · 正在恢复游戏原始容量…";
     }
     void LoadSettings(){
         loading=true;enabled.Checked=current.Enabled;shape.SelectedItem=current.Shape;
@@ -422,6 +434,9 @@ internal sealed class Menu:Form {
         checks["labels"].Checked=current.Labels;checks["distances"].Checked=current.Distances;checks["overlap"].Checked=current.AvoidOverlap;checks["status"].Checked=current.ShowStatus;
         foreach(string c in Catalog.Groups)checks[c].Checked=current.CategoryEnabled(c);
         backpackCapacity.Value=current.BackpackCapacity>0?Math.Max(5,Math.Min(500,current.BackpackCapacity)):23;
+        backpackEnabled.Checked=current.BackpackEnabled;
+        backpackPending=current.BackpackEnabled&&current.BackpackCapacity>=5?current.BackpackCapacity:0;
+        backpackPendingUntil=DateTime.UtcNow.AddSeconds(10);
         godMode.Checked=current.GodMode;noFoodDrain.Checked=current.NoFoodDrain;
         noWaterDrain.Checked=current.NoWaterDrain;noOxygenDrain.Checked=current.NoOxygenDrain;
         noSuffocation.Checked=current.NoSuffocation;infiniteBattery.Checked=current.InfiniteBattery;
@@ -610,7 +625,7 @@ internal sealed class Menu:Form {
             if((f.BackpackTarget==backpackPending&&f.BackpackCapacity==backpackPending)||DateTime.UtcNow>=backpackPendingUntil)backpackPending=0;
         }
         if(backpackPending==0&&liveCapacity>0&&!backpackCapacity.Focused){int live=Math.Max(5,Math.Min(500,liveCapacity));if((int)backpackCapacity.Value!=live)backpackCapacity.Value=live;}
-        backpackStatus.Text="组件 "+componentCapacity+" · 容器 "+containerCapacity+" · 目标 "+targetCapacity+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);
+        backpackStatus.Text=(current.BackpackEnabled?"已启用":"未启用")+" · 组件 "+componentCapacity+" · 容器 "+containerCapacity+" · 目标 "+targetCapacity+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);
         string health=f.PlayerMaxHealth>0?f.PlayerHealth.ToString("0")+" / "+f.PlayerMaxHealth.ToString("0"):"--";
         string oxygen=f.PlayerMaxOxygen>0?f.PlayerOxygen.ToString("0")+" / "+f.PlayerMaxOxygen.ToString("0"):"--";
         attributeStatus.Text="生命 "+health+" · 氧气 "+oxygen+" · 食物 "+f.PlayerFood.ToString("0")+" · 水分 "+f.PlayerWater.ToString("0")
@@ -716,26 +731,35 @@ internal sealed class Menu:Form {
         engine.Latest=new Frame{BackpackCapacity=23,BackpackContainerCapacity=23,BackpackStatus="已找到玩家背包"};
         UpdateStatus();
         if(backpackCapacity.Value!=23)throw new Exception("Vanilla capacity not reflected");
+        if(backpackEnabled.Checked||current.BackpackEnabled)throw new Exception("Custom capacity should default off");
+        if(backpackStatus.Text.IndexOf("未启用",StringComparison.Ordinal)<0)throw new Exception("Disabled state not shown");
         engine.Latest=new Frame{BackpackCapacity=23,BackpackContainerCapacity=41,BackpackStatus="组件 23 / 容器 41"};
         UpdateStatus();
         if(backpackCapacity.Value!=41)throw new Exception("Upgraded container capacity not reflected");
         if(backpackStatus.Text.IndexOf("组件 23",StringComparison.Ordinal)<0)throw new Exception("Component capacity not shown");
-        ShowMemory();PerformLayout();pages[4].PerformLayout();
-        using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/memory-menu.png"),ImageFormat.Png);}
         engine.Latest=new Frame{BackpackCapacity=37,BackpackContainerCapacity=-1,BackpackStatus=""};
         UpdateStatus();
         if(backpackCapacity.Value!=37)throw new Exception("Component-only capacity not reflected");
         backpackCapacity.Value=60;ApplyBackpackCapacity(60);
         if(current.BackpackCapacity!=60)throw new Exception("Apply did not store target");
+        if(!backpackEnabled.Checked||!current.BackpackEnabled)throw new Exception("Apply did not enable custom capacity");
         engine.Latest=new Frame{BackpackCapacity=23,BackpackContainerCapacity=23,BackpackTarget=0,BackpackStatus=""};
         UpdateStatus();
         if(backpackCapacity.Value!=60)throw new Exception("Pending apply was overwritten by a stale read");
         engine.Latest=new Frame{BackpackCapacity=60,BackpackContainerCapacity=60,BackpackTarget=60,BackpackStatus="已写入 23 → 60"};
         UpdateStatus();
         if(backpackCapacity.Value!=60)throw new Exception("Applied target was rewritten");
+        ShowMemory();PerformLayout();pages[4].PerformLayout();
+        using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/memory-menu.png"),ImageFormat.Png);}
+        backpackEnabled.Checked=false;
+        if(current.BackpackEnabled)throw new Exception("Disable switch did not turn off custom capacity");
+        engine.Latest=new Frame{BackpackCapacity=23,BackpackContainerCapacity=23,BackpackTarget=0,BackpackStatus="已关闭自定义容量 · 已恢复 23 格"};
+        UpdateStatus();
+        if(backpackCapacity.Value!=23)throw new Exception("Disabled capacity did not follow restored game capacity");
+        if(backpackStatus.Text.IndexOf("未启用",StringComparison.Ordinal)<0)throw new Exception("Disabled state not shown after toggle");
         original.BackpackCapacity=current.BackpackCapacity;
         if(Files.Json.Serialize(original)!=Files.Json.Serialize(current))throw new Exception("Unrelated settings changed");
-        Files.WriteJson("evidence/memory-ui-test.json",new{passed=true,checks=new[]{"vanilla 23 shown from live read","upgraded container capacity shown","component-only fallback","apply stores target","pending apply survives stale read","applied target not rewritten","unrelated settings preserved","settings file untouched"}});
+        Files.WriteJson("evidence/memory-ui-test.json",new{passed=true,checks=new[]{"vanilla 23 shown from live read","custom capacity defaults off","upgraded container capacity shown","component-only fallback","apply stores target and enables switch","pending apply survives stale read","applied target not rewritten","disable switch restores game capacity","unrelated settings preserved","settings file untouched"}});
         Hide();
     }
     protected override void Dispose(bool disposing){if(disposing)statusTimer.Dispose();base.Dispose(disposing);}

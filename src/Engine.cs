@@ -129,8 +129,8 @@ internal sealed class Engine:IDisposable {
     HashSet<int> filledInventories; bool storageDirty;
     long nextStorageDiscover;
     ulong backpackPtr,backpackClass,backpackPawn,backpackContainerField;int backpackMaxOffset,backpackId;
-    int pendingCapacity,knownCapacity,knownContainerCapacity,knownTarget;string backpackStatus="";
-    long nextCapacityRead;
+    int pendingCapacity,knownCapacity,knownContainerCapacity,knownTarget,baselineCapacity,baselineContainerCapacity;bool customApplied;string backpackStatus="";
+    long nextCapacityRead,nextCapacityAuto;
     ulong healthSet,survivalSet;long nextAttributeDiscover,nextAttributeSync,nextBatterySync;
     bool godApplied,foodApplied,waterApplied,suffocationApplied;
     float playerHealth,playerMaxHealth,playerOxygen,playerMaxOxygen,playerFood,playerWater;
@@ -267,26 +267,66 @@ internal sealed class Engine:IDisposable {
         Files.Log("inventory capacity: id="+inv.Id+" ptr=0x"+inv.Ptr.ToString("X")+" component "+before+" -> "+capacity+" write="+wrote+" readback="+after+" container "+containerBefore+" -> "+containerAfter);
         return wrote&&after==capacity&&hasContainer&&containerAfter==capacity;
     }
-    internal void RequestBackpackCapacity(int capacity) { pendingCapacity=capacity; }
+    internal void RequestBackpackCapacity(int capacity) { Interlocked.Exchange(ref pendingCapacity,capacity); }
+    internal void RequestBackpackRestore() { Interlocked.Exchange(ref pendingCapacity,-1); }
     void UpdateBackpack(Settings s,long now) {
         if(now>=nextCapacityRead) {
             try {
                 knownCapacity=ReadBackpackCapacity(out knownContainerCapacity);
-                backpackStatus=knownCapacity<=0?"未找到玩家背包":(knownContainerCapacity<0?"已找到玩家背包 · 容器上限未找到":(knownContainerCapacity==knownCapacity?"已找到玩家背包":"组件 "+knownCapacity+" / 容器 "+knownContainerCapacity));
+                if(!customApplied) {
+                    baselineCapacity=knownCapacity>=5&&knownCapacity<=500?knownCapacity:0;
+                    baselineContainerCapacity=knownContainerCapacity>=5&&knownContainerCapacity<=500?knownContainerCapacity:-1;
+                } else {
+                    if(knownCapacity>=5&&knownCapacity<=500&&knownCapacity!=knownTarget)baselineCapacity=knownCapacity;
+                    if(knownContainerCapacity>=5&&knownContainerCapacity<=500&&knownContainerCapacity!=knownTarget)baselineContainerCapacity=knownContainerCapacity;
+                }
+                backpackStatus=knownCapacity<=0?"未找到玩家背包"
+                    :(customApplied?"已启用自定义容量 · 原始 "+(baselineCapacity>0?baselineCapacity+" 格":"未知")
+                    :(knownContainerCapacity<0?"已找到玩家背包 · 容器上限未找到":(knownContainerCapacity==knownCapacity?"已找到玩家背包":"组件 "+knownCapacity+" / 容器 "+knownContainerCapacity)));
             } catch(Exception e) {
                 knownCapacity=0;knownContainerCapacity=-1;backpackStatus=e.Message;
             }
             nextCapacityRead=now+2000;
         }
         int request=Interlocked.Exchange(ref pendingCapacity,0);
-        if(request>0) {
+        if(request!=0)nextCapacityAuto=now+2000;
+        if(request<0) {
+            if(baselineCapacity>=5) {
+                try {
+                    int before,after,containerBefore,containerAfter;SetBackpackCapacity(baselineCapacity,out before,out after,out containerBefore,out containerAfter);
+                    knownCapacity=after;knownContainerCapacity=containerAfter;
+                    bool restored=after==baselineCapacity&&(baselineContainerCapacity<5||containerAfter==baselineContainerCapacity);
+                    if(restored) { customApplied=false;knownTarget=0;backpackStatus="已关闭自定义容量 · 已恢复 "+after+" 格"; }
+                    else backpackStatus="恢复原始容量失败";
+                } catch(Exception e) {
+                    backpackStatus=e.Message;Files.Log("capacity restore: "+e.Message);
+                }
+            } else {
+                customApplied=false;knownTarget=0;backpackStatus="已关闭自定义容量（原始容量未知，跟随游戏）";
+            }
+        } else if(request>0) {
+            if(baselineCapacity<5) {
+                try {
+                    int current=ReadBackpackCapacity(out knownContainerCapacity);
+                    if(current>=5) { baselineCapacity=current;if(knownContainerCapacity>=5)baselineContainerCapacity=knownContainerCapacity; }
+                } catch {}
+            }
             try {
                 int before,after,containerBefore,containerAfter;bool ok=SetBackpackCapacity(request,out before,out after,out containerBefore,out containerAfter);
-                knownCapacity=after;knownContainerCapacity=containerAfter;knownTarget=request;
-                backpackStatus=ok?("已写入 "+before+" → "+after+" · 容器 "+containerBefore+" → "+containerAfter):"写入失败";
+                knownCapacity=after;knownContainerCapacity=containerAfter;knownTarget=request;customApplied=ok;
+                backpackStatus=ok?("已启用 · 已写入 "+before+" → "+after+" · 容器 "+containerBefore+" → "+containerAfter):"写入失败";
             } catch(Exception e) {
                 backpackStatus=e.Message;Files.Log("capacity: "+e.Message);
             }
+        }
+        Settings live=getSettings();
+        bool enableNow=live!=null&&live.BackpackEnabled&&live.BackpackCapacity>=5;
+        if(enableNow) {
+            bool mismatch=customApplied&&knownCapacity>0&&(knownCapacity!=live.BackpackCapacity||(knownContainerCapacity>=0&&knownContainerCapacity!=live.BackpackCapacity));
+            bool notApplied=!customApplied&&knownCapacity>0&&baselineCapacity>=5;
+            if((mismatch||notApplied)&&request==0&&now>=nextCapacityAuto) { pendingCapacity=live.BackpackCapacity;nextCapacityAuto=now+2000; }
+        } else if(customApplied&&baselineCapacity>=5&&request==0&&now>=nextCapacityAuto) {
+            pendingCapacity=-1;nextCapacityAuto=now+2000;
         }
     }
     static int PropOffset(Dictionary<string,int> props,string name,int fallback) {

@@ -32,7 +32,7 @@ v2.3 包含视觉增强、无需物资合成与 1–100 倍材料拾取。拾取
 - 三级筛选：分类总开关 → 类型（小矿 / 散落物、中矿 / 资源节点、大矿脉 / 矿床）→ 独立物品。上级关闭时下级全部隐藏，重新打开后保留勾选。
 - 世界地图（`F8`）：读取世界种子表，绘制 7312 个金属 / 矿物 / 植物 / 科技 / 生物材料点位；叠加 108 个兴趣点（沉船、废弃基地、黑匣子、外星结构、救生舱、改造舱、绽放节点、天使梳、利维坦）与 12 个生物群系多边形；实时显示玩家坐标、朝向与轨迹，支持拖动、缩放和图层开关。
 - 地图配置：可导入 sn2map / MapGenie 风格用户配置的 `categoryVisible`，映射到 6 个官方向导分类；点击地图底部 POI 图例可随时单独开关任一分类。
-- 内存功能（菜单第 5 页）：自定义背包容量。同时写入玩家 `UWEInventoryComponent.MaxItems`（`+0x134`）与 `UWEInventoryStorage.StorageContainers` 中对应条目的 `Capacity`（`+0x30`），把原版 23 格扩展到 5–500 格；只改前者会出现“格子变多但放不进物品”的假容量。输入框默认显示当前实际容量（原版 23，游戏内升级后更大），只有点“应用容量”才写入，不再自动改写；提供读取当前容量与 50 / 100 / 200 快捷预设。
+- 内存功能（菜单第 5 页）：自定义背包容量。同时写入玩家 `UWEInventoryComponent.MaxItems`（`+0x134`）与 `UWEInventoryStorage.StorageContainers` 中对应条目的 `Capacity`（`+0x30`），把原版 23 格扩展到 5–500 格；只改前者会出现“格子变多但放不进物品”的假容量。输入框默认显示当前实际容量（原版 23，游戏内升级后更大）；“启用自定义背包容量”开关打开后写入并保持，关闭立即恢复游戏原始容量；提供读取当前容量与 50 / 100 / 200 快捷预设。
 - 玩家属性与工具电量（v2.3）：无敌、无消耗饱食度、无消耗饥渴、无消耗氧气、不窒息五个开关；工具无限电量轮询全部存活电池与工具并顶满。只写当前进程内存，不修改存档。
 - 移动与冲刺（v2.4）：自定义移动速度 0.10–10.00 倍（行走 / 游泳 / 蹲行），自定义冲刺距离 1–100 米；按游戏实测曲线（5000→约 8.7 米、11767→23.3 米、19500→约 47 米）反算 `GA_FinsDash_C.Dash Acceleration`，关闭后恢复原加速度。实际距离受地形与碰撞影响。
 - 冲刺无冷却（v2.5）：清空冲刺能力实例的冷却效果绑定（原 5 秒 `GE_FinsDash_Cooldown_C`），可连续冲刺；关闭或退出时恢复原绑定。
@@ -168,12 +168,13 @@ BUILD_OK <仓库目录>\ResourceESP.exe
 两处必须同时写入。只写 `MaxItems` 时 UI 会显示新增格子，但容器仍按 23 格判定已满，物品放不进去；本版本写入后都会读回校验，任一处不一致即报“写入失败”。
 
 - 打开菜单 → 第 5 页。输入框默认显示游戏内当前实际容量：未升级为 23，升级后显示升级后的格数；进存档或升级时自动同步，不写入内存。
-- 输入目标容量 → “应用容量”。写入即时生效，关开一次背包即可看到新格数。只有这一处会写内存，关闭菜单、读档、重开游戏都不会自动改写。
-- “读取当前”立即刷新输入框与状态行；状态行显示当前容量、容器上限、已应用目标与背包定位结果。
-- `settings.json` 只持久化 `BackpackCapacity`（上次输入值，供启动时占位）；命令行 `--set-inventory-capacity <n>` 可在不打开菜单时写入，输出同时包含 `container_before` / `container_after`。
+- 勾选“启用自定义背包容量”开关：立即按输入框数值写入并持续保持；关闭开关立即把组件与容器恢复为启用前读到的游戏原始容量（游戏内升级后的容量会被记住）。
+- 也可直接输入目标容量后点“应用容量”或 50 / 100 / 200 快捷按钮，操作会自动打开开关并写入，关开一次背包即可看到新格数。
+- “读取当前”立即刷新输入框与状态行；状态行显示开关状态、组件上限、容器上限、已应用目标与背包定位结果。
+- `settings.json` 持久化 `BackpackCapacity` 与 `BackpackEnabled`（开关状态、上次目标）；命令行 `--set-inventory-capacity <n>` 可在不打开菜单时写入，输出同时包含 `container_before` / `container_after`。
 - `status.json` 与 `evidence\diagnostic.json` 增加 `backpack_container_capacity`，与 `backpack_capacity` 一起显示；两者都等于目标值才是真正可用的容量。
 
-实测：写入 100 后组件与容器均读回 100（`{"ok":true,"current":100,"container":100}`），写入 88 再写回 100 时两处同步变化；物品占用 23 格，剩余 77 格可正常拾取。容量只存在于当前进程内存，不写入存档文件；读档或重开游戏后由游戏自身恢复存档中的容量，ESP 不再自动重写。超过 200 格时背包 UI 可能超出屏幕，建议按实际分辨率选择 50–100 格。相关证据：`evidence\inventory-capacity.json`、`evidence\inventory-probe.json`、`evidence\menu-memory.png`、`evidence\game-inventory-60.png`。
+实测：写入 100 后组件与容器均读回 100（`{"ok":true,"current":100,"container":100}`），写入 88 再写回 100 时两处同步变化；物品占用 23 格，剩余 77 格可正常拾取。容量只存在于当前进程内存，不写入存档文件；开关关闭时跟随游戏自身容量，开关打开时读档后会自动重新应用目标。超过 200 格时背包 UI 可能超出屏幕，建议按实际分辨率选择 50–100 格。相关证据：`evidence\inventory-capacity.json`、`evidence\inventory-probe.json`、`evidence\menu-memory.png`、`evidence\game-inventory-60.png`。
 
 ## 内存功能（玩家属性与工具电量）
 
@@ -242,6 +243,7 @@ python .\tools\probe.py --pid <Shipping进程PID> --game-dir "<游戏>\Subnautic
 - v2.2：新增菜单第 5 页“内存功能”，自定义玩家背包容量。定位玩家 Pawn 的 `UWEInventoryComponent`（`InventoryId=8`），同时写入 `MaxItems`（`+0x134`）与 `UWEInventoryStorage.StorageContainers`（`+0x2F0`）中 `InventoryId=8` 条目的 `Capacity`（`+0x30`），范围 5–500；只写 `MaxItems` 会造成假容量（UI 变大但物品放不进），必须双写并读回校验。新增自动应用、恢复原版 23、读取当前与 50 / 100 / 200 快捷预设；`OpenProcess` 权限增加 `PROCESS_VM_WRITE`，新增 `WriteProcessMemory`；`status.json` 与 `--diagnose` 增加 `backpack_capacity` / `backpack_container_capacity` / `backpack_target` / `backpack_status`；新增 `--inventory-capacity`、`--set-inventory-capacity`、`--inventory-probe`。实测组件与容器 100/100 一致，88 ↔ 100 双写读回一致。
 - v2.3：内存页新增“玩家属性”分组：无敌（6 个伤害倍率写 0 + 生命钉上限）、无消耗饱食度 / 饥渴（速率标量写 0 + 食物 / 水分保持满值）、无消耗氧气（氧气钉上限）、不窒息（窒息标量写 0 + 氧气不低于 1），以及工具无限电量（缓存全部含 `EnergyLevel` / `MaxEnergyLevel` 的存活电池与工具，每 0.5 秒顶满，每 30 秒重新发现）。属性集按 `Outer == Pawn` 定位，读档 / 重生后自动重连；关闭开关恢复倍率与速率标量 1.0。菜单状态行与 `status.json.attributes` 显示生命 / 氧气 / 食物 / 水分与电量实例数；新增 `--attributes` 输出 `evidence\attributes.json`。实测无敌把生命 1 钉回 100、电池 50 顶回 100、食物 / 水分保持 100 / 100，扫描到 14 个电量实例。
 - v2.8.1：修复背包容量。删除“进入存档后自动应用”与“恢复原版 23”：ESP 不再周期重写容量，关闭菜单或读档后不会再把容量改回旧值。输入框默认显示实时读到的容量（原版 23，升级后为升级后的格数），每 0.8 秒同步一次（输入框获得焦点时暂停），只有点“应用容量”才写内存；状态行区分当前容量、容器上限与已应用目标。
+- v2.8.2：背包容量改为可开关。“启用自定义背包容量”打开后写入目标并保持（读档自动重贴），关闭后立即恢复启用前读到的游戏原始容量（升级后的容量会记录）；“应用容量”与快捷预设会自动打开开关。`settings.json` 持久化 `BackpackEnabled`，`status.json` 增加 `backpack_enabled`。
 
 更完整的界面说明、筛选逻辑与实测记录见 [`docs/USAGE.zh-CN.md`](docs/USAGE.zh-CN.md)。
 
