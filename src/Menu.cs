@@ -44,6 +44,7 @@ internal sealed class Menu:Form {
     readonly Label selectionInfo=new Label();
     readonly NumericUpDown backpackCapacity=new NumericUpDown();
     readonly Label backpackStatus=new Label();
+    int backpackPending;DateTime backpackPendingUntil;
     readonly CheckBox godMode=new CheckBox(),noFoodDrain=new CheckBox(),noWaterDrain=new CheckBox(),noOxygenDrain=new CheckBox(),noSuffocation=new CheckBox(),infiniteBattery=new CheckBox();
     readonly Label attributeStatus=new Label();
     readonly CheckBox visualBrighten=new CheckBox(),visualExposure=new CheckBox(),visualClearWater=new CheckBox(),visualNoVignette=new CheckBox(),visualNoMotionBlur=new CheckBox(),visualLowBloom=new CheckBox();
@@ -222,7 +223,7 @@ internal sealed class Menu:Form {
         row.Controls.Add(backpackCapacity);body.Controls.Add(row);
         FlowLayoutPanel actions=new FlowLayoutPanel{Width=650,Height=42,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Margin=new Padding(0,2,0,4)};
         Button apply=Button("应用容量",delegate{ApplyBackpackCapacity((int)backpackCapacity.Value);});apply.Width=106;actions.Controls.Add(apply);
-        Button read=Button("读取当前",delegate{Frame f=engine.Latest;int live=Math.Max(f.BackpackCapacity,f.BackpackContainerCapacity);if(live>0)backpackCapacity.Value=Math.Max(5,Math.Min(500,live));backpackStatus.Text="当前容量 "+(live>0?live+" 格":"读取中")+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);});read.Width=96;actions.Controls.Add(read);
+        Button read=Button("读取当前",delegate{Frame f=engine.Latest;backpackPending=0;int live=Math.Max(f.BackpackCapacity,f.BackpackContainerCapacity);if(live>0)backpackCapacity.Value=Math.Max(5,Math.Min(500,live));backpackStatus.Text="当前容量 "+(live>0?live+" 格":"读取中")+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);});read.Width=96;actions.Controls.Add(read);
         foreach(int preset in new[]{50,100,200}) {
             int value=preset;Button quick=Button(value.ToString()+" 格",delegate{backpackCapacity.Value=value;ApplyBackpackCapacity(value);});quick.Width=76;actions.Controls.Add(quick);
         }
@@ -411,6 +412,7 @@ internal sealed class Menu:Form {
     void ApplyBackpackCapacity(int value){
         current.BackpackCapacity=value;
         Save();
+        backpackPending=value;backpackPendingUntil=DateTime.UtcNow.AddSeconds(5);
         engine.RequestBackpackCapacity(value);
         backpackStatus.Text="已请求写入 "+value+" 格，等待游戏线程…";
     }
@@ -604,7 +606,10 @@ internal sealed class Menu:Form {
         string containerCapacity=f.BackpackContainerCapacity>0?f.BackpackContainerCapacity+" 格":"--";
         string targetCapacity=f.BackpackTarget>0?f.BackpackTarget+" 格":"未设置";
         int liveCapacity=Math.Max(f.BackpackCapacity,f.BackpackContainerCapacity);
-        if(liveCapacity>0&&!backpackCapacity.Focused){int live=Math.Max(5,Math.Min(500,liveCapacity));if((int)backpackCapacity.Value!=live)backpackCapacity.Value=live;}
+        if(backpackPending>0){
+            if((f.BackpackTarget==backpackPending&&f.BackpackCapacity==backpackPending)||DateTime.UtcNow>=backpackPendingUntil)backpackPending=0;
+        }
+        if(backpackPending==0&&liveCapacity>0&&!backpackCapacity.Focused){int live=Math.Max(5,Math.Min(500,liveCapacity));if((int)backpackCapacity.Value!=live)backpackCapacity.Value=live;}
         backpackStatus.Text="组件 "+componentCapacity+" · 容器 "+containerCapacity+" · 目标 "+targetCapacity+(string.IsNullOrEmpty(f.BackpackStatus)?"":" · "+f.BackpackStatus);
         string health=f.PlayerMaxHealth>0?f.PlayerHealth.ToString("0")+" / "+f.PlayerMaxHealth.ToString("0"):"--";
         string oxygen=f.PlayerMaxOxygen>0?f.PlayerOxygen.ToString("0")+" / "+f.PlayerMaxOxygen.ToString("0"):"--";
@@ -722,12 +727,15 @@ internal sealed class Menu:Form {
         if(backpackCapacity.Value!=37)throw new Exception("Component-only capacity not reflected");
         backpackCapacity.Value=60;ApplyBackpackCapacity(60);
         if(current.BackpackCapacity!=60)throw new Exception("Apply did not store target");
+        engine.Latest=new Frame{BackpackCapacity=23,BackpackContainerCapacity=23,BackpackTarget=0,BackpackStatus=""};
+        UpdateStatus();
+        if(backpackCapacity.Value!=60)throw new Exception("Pending apply was overwritten by a stale read");
         engine.Latest=new Frame{BackpackCapacity=60,BackpackContainerCapacity=60,BackpackTarget=60,BackpackStatus="已写入 23 → 60"};
         UpdateStatus();
         if(backpackCapacity.Value!=60)throw new Exception("Applied target was rewritten");
         original.BackpackCapacity=current.BackpackCapacity;
         if(Files.Json.Serialize(original)!=Files.Json.Serialize(current))throw new Exception("Unrelated settings changed");
-        Files.WriteJson("evidence/memory-ui-test.json",new{passed=true,checks=new[]{"vanilla 23 shown from live read","upgraded container capacity shown","component-only fallback","apply stores target","applied target not rewritten","unrelated settings preserved","settings file untouched"}});
+        Files.WriteJson("evidence/memory-ui-test.json",new{passed=true,checks=new[]{"vanilla 23 shown from live read","upgraded container capacity shown","component-only fallback","apply stores target","pending apply survives stale read","applied target not rewritten","unrelated settings preserved","settings file untouched"}});
         Hide();
     }
     protected override void Dispose(bool disposing){if(disposing)statusTimer.Dispose();base.Dispose(disposing);}
