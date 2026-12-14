@@ -86,8 +86,15 @@ def main():
         dx = samples[i][1][0] - samples[i - 1][1][0]
         dy = samples[i][1][1] - samples[i - 1][1][1]
         dz = samples[i][1][2] - samples[i - 1][1][2]
-        points.append((samples[i][0], samples[i][1]))
-        speeds.append((samples[i][0], math.sqrt(dx * dx + dy * dy + dz * dz) / dt))
+        step = math.sqrt(dx * dx + dy * dy + dz * dz)
+        speed = step / dt
+        # Teleports and respawns jump tens of metres in one sample; keep them
+        # out of the dash statistics instead of treating them as a burst.
+        if step > 8000:
+            speeds.append((samples[i][0], 0.0))
+            continue
+        points.append((samples[i][0], samples[i][1], step))
+        speeds.append((samples[i][0], speed))
 
     def quantile(values, q):
         if not values:
@@ -100,30 +107,31 @@ def main():
                "median_m_s": quantile(steady, 0.5) / 100}
 
     # A dash is a short burst far above walk/swim speed (vanilla peak ~2000 cm/s;
-    # doubled sprint swim stays at or below 1000 cm/s).
-    bursts, current = [], None
+    # sprint swim stays well below 1400 cm/s). Require two consecutive samples.
+    bursts, current, hot = [], None, 0
     for t, v in speeds:
         if v >= 1400:
-            if current is None:
+            hot += 1
+            if current is None and hot >= 2:
                 current = {"start": t, "peak": v, "last": t}
-            else:
+            elif current is not None:
                 current["peak"] = max(current["peak"], v)
                 current["last"] = t
         elif current is not None:
-            ended = v < max(300, current["peak"] * 0.35) and t - current["last"] > 0.12
+            hot = 0
+            ended = v < max(400, current["peak"] * 0.3) and t - current["last"] > 0.12
             if ended or t - current["start"] > 1.5:
                 bursts.append(current)
                 current = None
+        else:
+            hot = 0
     if current is not None:
         bursts.append(current)
     dash = None
     if bursts:
         b = max(bursts, key=lambda q: q["peak"])
-        start_pos = next((p for t, p in points if t >= b["start"]), None)
-        end_pos = next((p for t, p in reversed(points) if t <= b["last"] + 0.15), None)
-        distance = 0.0
-        if start_pos and end_pos:
-            distance = math.sqrt(sum((end_pos[i] - start_pos[i]) ** 2 for i in range(3))) / 100
+        # Sum the path length inside the burst so endpoint jumps cannot inflate it.
+        distance = sum(step for t, _, step in points if b["start"] <= t <= b["last"] + 0.15) / 100
         dash = {"peak_cm_s": b["peak"], "duration_s": max(0.0, b["last"] - b["start"]),
                 "distance_m": distance}
 
