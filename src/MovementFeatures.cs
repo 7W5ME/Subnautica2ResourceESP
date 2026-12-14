@@ -40,7 +40,7 @@ internal sealed class MovementFeatures:IDisposable {
     readonly Dictionary<string,PointerEntry> pointers=new Dictionary<string,PointerEntry>();
     readonly Dictionary<string,double> baselines=new Dictionary<string,double>();
     ulong movementComponent;int compWalk,compSwim,compCrouch;bool compResolved;
-    long nextDiscover,nextUpdate;
+    long nextDiscover,nextUpdate;ulong lastPawn;
     bool speedApplied,dashApplied,noCooldownApplied;
     internal string Status="移动与冲刺未启用";
     internal bool SpeedApplied{get{return speedApplied;}}
@@ -192,7 +192,7 @@ internal sealed class MovementFeatures:IDisposable {
         if(!wantNoCooldown)RestorePointers();
         if(!wantSpeed&&!wantDash&&!wantNoCooldown){speedApplied=dashApplied=noCooldownApplied=false;Status="移动与冲刺已关闭 · 原参数已恢复";return;}
         if(pawn<65536){Status="等待本机角色";return;}
-        if(now>=nextDiscover||(sets.Count==0&&wantSpeed)||(dashes.Count==0&&wantDash)){Discover(pawn);nextDiscover=now+3000;}
+        if(pawn!=lastPawn||now>=nextDiscover||(sets.Count==0&&wantSpeed)||(dashes.Count==0&&wantDash)){Discover(pawn);lastPawn=pawn;nextDiscover=now+20000;}
         try{
             if(wantSpeed)ApplySpeed(s);else speedApplied=false;
             if(wantDash)ApplyDash(s);else dashApplied=false;

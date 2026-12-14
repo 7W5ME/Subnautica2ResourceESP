@@ -109,6 +109,8 @@ internal sealed class Engine:IDisposable {
     readonly Func<Settings> getSettings;
     volatile bool stop,forceScan;
     internal volatile Frame Latest=new Frame();
+    internal int ScanRefreshMs{get{return scanRefreshMs;}}
+    internal int ScanLoopMs{get{return scanLoopMs;}}
     Thread thread;Reader r;int pid;IntPtr gameWindow;
     VisualEnhancer visuals;
     EconomyFeatures economy;int pendingEconomyVerification;
@@ -136,7 +138,7 @@ internal sealed class Engine:IDisposable {
     V3 tpTarget;DateTime tpUntil;bool tpActive;
     static readonly DateTime Epoch=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc);
     static long NowMs(){return (long)(DateTime.UtcNow-Epoch).TotalMilliseconds;}
-    Resource[] tracked=new Resource[0];int actorCount,levelCount,scanMs,filteredGathered,filteredHidden,filteredOpened,filteredEmpty,filteredUsed,filteredUnlocked;
+    Resource[] tracked=new Resource[0];int actorCount,levelCount,scanMs,scanRefreshMs,scanLoopMs,filteredGathered,filteredHidden,filteredOpened,filteredEmpty,filteredUsed,filteredUnlocked;
     HashSet<string> unlockedBlueprints=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     ulong recipesVm;long nextUnlockRefresh;
     internal string[] TechTrace=new string[0];
@@ -529,7 +531,7 @@ internal sealed class Engine:IDisposable {
         try{BuildWorldCatalog();}catch(Exception e){Files.Log("catalog: "+e.Message);}
         try{BuildTechCatalog();}catch(Exception e){Files.Log("tech catalog: "+e.Message);}
         try{RefreshUnlockedBlueprints();}catch(Exception e){Files.Log("unlocks: "+e.Message);}
-        nextUnlockRefresh=NowMs()+10000;
+        nextUnlockRefresh=NowMs()+60000;
         try{DiscoverStorages();}catch(Exception e){Files.Log("storages: "+e.Message);storageDirty=true;}
     }
     void FindPlayer() {
@@ -920,39 +922,50 @@ internal sealed class Engine:IDisposable {
         }
         reason="";return true;
     }
-    void Scan(Settings s,V3 player) {
-        Stopwatch sw=Stopwatch.StartNew();r.RefreshObjects();filteredGathered=filteredHidden=filteredOpened=filteredEmpty=filteredUsed=filteredUnlocked=0;
-        if(NowMs()>=nextUnlockRefresh){try{RefreshUnlockedBlueprints();}catch(Exception e){Files.Log("unlocks: "+e.Message);}nextUnlockRefresh=NowMs()+10000;}
+    bool scanRunning;List<ulong> scanLevels=new List<ulong>();int scanLevel;HashSet<ulong> scanActors=new HashSet<ulong>();List<Resource> scanFound=new List<Resource>();List<string> scanTrace=new List<string>();Stopwatch scanClock=new Stopwatch();
+    void BeginScan(Settings s) {
+        scanClock.Restart();r.RefreshObjects();scanRefreshMs=(int)scanClock.ElapsedMilliseconds;
+        filteredGathered=filteredHidden=filteredOpened=filteredEmpty=filteredUsed=filteredUnlocked=0;
+        if(NowMs()>=nextUnlockRefresh){try{RefreshUnlockedBlueprints();}catch(Exception e){Files.Log("unlocks: "+e.Message);}nextUnlockRefresh=NowMs()+60000;}
         if(storageDirty||storages.Count==0||NowMs()>=nextStorageDiscover){try{DiscoverStorages();}catch(Exception e){Files.Log("storages: "+e.Message);}nextStorageDiscover=NowMs()+30000;}
         RefreshFilled();
         ulong array=r.Q(world+(ulong)levelsOffset);int n=r.I(world+(ulong)levelsOffset+8);
         if(n<1||n>8192)throw new InvalidDataException("等待世界区块加载");
         byte[] data=r.Read(array,n*8);HashSet<ulong> levels=new HashSet<ulong>();
         levels.Add(r.Q(world+0x30));for(int i=0;i<n;i++)levels.Add(BitConverter.ToUInt64(data,i*8));
-        HashSet<ulong> actors=new HashSet<ulong>();List<Resource> found=new List<Resource>();List<string> trace=new List<string>();
-        foreach(ulong level in levels) {
-            if(level<65536)continue;
+        scanLevels.Clear();foreach(ulong level in levels)if(level>=65536)scanLevels.Add(level);
+        scanLevel=0;scanActors.Clear();scanFound.Clear();scanTrace.Clear();scanRunning=true;
+    }
+    // Process levels in small time slices so a scan never freezes the overlay.
+    bool StepScan(Settings s,V3 player) {
+        Stopwatch slice=Stopwatch.StartNew();
+        while(scanLevel<scanLevels.Count) {
+            ulong level=scanLevels[scanLevel++];
             foreach(uint ao in new uint[]{0xa0,0xb0}) {
                 byte[] ar=r.Read(level+ao,16);ulong ptr=BitConverter.ToUInt64(ar,0);int count=BitConverter.ToInt32(ar,8),cap=BitConverter.ToInt32(ar,12);
                 if(count<1||count>100000||cap<count||cap>200000)continue;
                 byte[] entries=r.Read(ptr,count*8);
                 for(int j=0;j<count;j++) {
-                    ulong a=BitConverter.ToUInt64(entries,j*8);if(a<65536||!actors.Add(a))continue;
+                    ulong a=BitConverter.ToUInt64(entries,j*8);if(a<65536||!scanActors.Add(a))continue;
                     byte[] head=r.Read(a,0x28);ulong cp=BitConverter.ToUInt64(head,16);
                     string cn=r.ClassName(cp);if(!Candidate(cn,s))continue;
                     if((BitConverter.ToUInt32(head,8)&0x30)!=0 || BitConverter.ToUInt64(head,32)!=level)continue;
                     ulong root=r.Q(a+(ulong)rootOffset);if(root<65536)continue;
-                    if(Catalog.Category(cn)=="tech"&&trace.Count<80){string sd;bool unlocked=TechUnlocked(a,cp,cn,out sd);trace.Add(cn+" | "+(sd??"-")+" | "+(unlocked?"已解锁→隐藏":"未解锁→显示"));}
+                    if(Catalog.Category(cn)=="tech"&&scanTrace.Count<80){string sd;bool unlocked=TechUnlocked(a,cp,cn,out sd);scanTrace.Add(cn+" | "+(sd??"-")+" | "+(unlocked?"已解锁→隐藏":"未解锁→显示"));}
                     string reason;if(!Collectible(a,cp,root,cn,out reason)){if(reason=="opened")filteredOpened++;else if(reason=="gathered")filteredGathered++;else if(reason=="empty")filteredEmpty++;else if(reason=="used")filteredUsed++;else if(reason=="unlocked")filteredUnlocked++;else filteredHidden++;continue;}
                     V3 pos=r.Vec(root+0x220);if(!pos.Valid || pos.Length<1)continue;
                     double dist=(pos-player).Length/100;if(dist>2100)continue;
                     int ix=BitConverter.ToInt32(head,12);if(!r.Valid(a,ix))continue;
-                    found.Add(new Resource{Actor=a,Index=ix,Class=cp,Root=root,ClassName=cn,Label=Catalog.Label(cn),Category=Catalog.Category(cn),Position=pos,Distance=dist});
+                    scanFound.Add(new Resource{Actor=a,Index=ix,Class=cp,Root=root,ClassName=cn,Label=Catalog.Label(cn),Category=Catalog.Category(cn),Position=pos,Distance=dist});
                 }
             }
+            if(slice.ElapsedMilliseconds>=40)break;
         }
-        tracked=found.OrderBy(a=>a.Distance).Take(5000).ToArray();actorCount=actors.Count;levelCount=levels.Count;scanMs=(int)sw.ElapsedMilliseconds;TechTrace=trace.ToArray();
+        if(scanLevel<scanLevels.Count)return false;
+        tracked=scanFound.OrderBy(a=>a.Distance).Take(5000).ToArray();actorCount=scanActors.Count;levelCount=scanLevels.Count;
+        scanLoopMs=(int)scanClock.ElapsedMilliseconds-scanRefreshMs;scanMs=scanRefreshMs+scanLoopMs;TechTrace=scanTrace.ToArray();scanRunning=false;return true;
     }
+    void FullScan(Settings s,V3 player){BeginScan(s);while(!StepScan(s,player)){}}
     Resource[] UpdateResources(V3 player) {
         if(storages.Count>0)RefreshFilled();
         List<Resource> list=new List<Resource>();
@@ -986,14 +999,15 @@ internal sealed class Engine:IDisposable {
                 if(Interlocked.Exchange(ref pendingVisualVerification,0)!=0)Files.WriteJson("evidence/visual-live-test.json",visuals.Verify(s,pawn));
                 if(Interlocked.Exchange(ref pendingMovementVerification,0)!=0)Files.WriteJson("evidence/movement-live-test.json",movement.Verify(s,pawn));
                 UpdateTeleportHold();
-                if(forceScan||now>=nextScan) { forceScan=false;Scan(s,player);nextScan=clock.ElapsedMilliseconds+2000;nextUpdate=0; }
-                try{if(now>=nextTeammateRefresh){RefreshTeammates(player);nextTeammateRefresh=now+3000;}}catch(Exception te){Files.Log("teammates: "+te.Message);}
-                if(now>=nextUpdate) { resources=UpdateResources(player);nextUpdate=clock.ElapsedMilliseconds+100; }
                 if(gameWindow==IntPtr.Zero)gameWindow=Native.GameWindow(pid);Latest=new Frame { Time=DateTime.UtcNow,Camera=camera,Player=player,Resources=resources,Teammates=Teammates,Actors=actorCount,Levels=levelCount,ScanMs=scanMs,FilteredGathered=filteredGathered,FilteredHidden=filteredHidden,FilteredOpened=filteredOpened,FilteredEmpty=filteredEmpty,FilteredUsed=filteredUsed,FilteredUnlocked=filteredUnlocked,UnlockedBlueprints=unlockedBlueprints.Count,BackpackCapacity=knownCapacity,BackpackContainerCapacity=knownContainerCapacity,BackpackTarget=knownTarget,BackpackStatus=backpackStatus,PlayerHealth=playerHealth,PlayerMaxHealth=playerMaxHealth,PlayerOxygen=playerOxygen,PlayerMaxOxygen=playerMaxOxygen,PlayerFood=playerFood,PlayerWater=playerWater,GodMode=s.GodMode,NoFoodDrain=s.NoFoodDrain,NoWaterDrain=s.NoWaterDrain,NoOxygenDrain=s.NoOxygenDrain,NoSuffocation=s.NoSuffocation,InfiniteBattery=s.InfiniteBattery,EnergyObjects=energyObjects,AttributeStatus=attributeStatus,BatteryStatus=batteryStatus,Pid=pid,Window=gameWindow,Status="已连接当前存档" };
                 Latest.VisualStatus=visuals.Status;Latest.VisualTargets=visuals.Targets;Latest.VisualWrites=visuals.Writes;Latest.VisualFailures=visuals.Failures;
                 Latest.MovementStatus=movement.Status;Latest.MoveSpeedApplied=movement.SpeedApplied;Latest.DashDistanceApplied=movement.DashApplied;Latest.DashNoCooldownApplied=movement.NoCooldownApplied;Latest.MovementTargets=movement.Targets;
                 Latest.CraftStatus=economy.CraftStatus;Latest.PickupStatus=economy.PickupStatus;Latest.CraftApplied=economy.CraftApplied;Latest.PickupApplied=economy.PickupApplied;
                 Latest.PickupHits=economy.PickupHits;Latest.PickupLastBefore=economy.PickupLastBefore;Latest.PickupLastAfter=economy.PickupLastAfter;Latest.PickupResourceTypes=economy.ResourceTypes;
+                if(!scanRunning&&(forceScan||now>=nextScan)){forceScan=false;BeginScan(s);} if(scanRunning&&StepScan(s,player)){nextScan=clock.ElapsedMilliseconds+5000;nextUpdate=0;}
+                try{if(now>=nextTeammateRefresh){RefreshTeammates(player);nextTeammateRefresh=now+3000;}}catch(Exception te){Files.Log("teammates: "+te.Message);}
+                if(now>=nextUpdate) { resources=UpdateResources(player);nextUpdate=clock.ElapsedMilliseconds+100; }
+
                 lastError="";Thread.Sleep(15);
             } catch(Exception e) {
                 Latest=new Frame{Status=e.Message};if(lastError!=e.Message){Files.Log(e.ToString());lastError=e.Message;}
@@ -1011,7 +1025,7 @@ internal sealed class Engine:IDisposable {
         if(r!=null)r.Dispose();
     }
     internal Frame ReadOnce() {
-        Attach();Settings s=getSettings();Camera c=ReadCamera();V3 p=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);Scan(s,p);
+        Attach();Settings s=getSettings();Camera c=ReadCamera();V3 p=r.Vec(r.Q(pawn+(ulong)rootOffset)+0x220);FullScan(s,p);
         long now=NowMs();
         UpdateBackpack(s,now);UpdateAttributes(s,now);UpdateBattery(s,now);
         try{RefreshTeammates(p);}catch{}

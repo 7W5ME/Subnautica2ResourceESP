@@ -269,6 +269,14 @@ python work\Subnautica2ResourceESP-open\tools\verify_move_travel.py <游戏PID> 
 
 执行后先直行游泳数秒，再冲刺一次；报告 `evidence/move-travel-test.json` 的持续速度与冲刺位移。写入 / 读回 / 恢复通过不等于实际位移已按目标生效。
 
+## 物资显示流畅度（2026-12-14）
+
+- 引擎每帧先发布相机 / 玩家坐标，再把世界扫描切成 40ms 小片执行，避免一次数百毫秒的扫描冻结叠加层；扫描完成后再刷新物资列表。
+- 标记图形按“形状 / 大小 / 颜色 / 分类”缓存为位图，文字去掉阴影第二遍绘制；合成质量改为 HighSpeed，取消每帧强制 Flush。
+- 相机、玩家、筛选、物资数量都没变化时跳过重绘与 `UpdateLayeredWindow`；空场或静止时 CPU 占用明显下降。
+- 完整扫描间隔 5 秒，蓝图刷新 60 秒，移动 / 视觉组件发现改为 10–20 秒或角色切换时触发。
+- `status.json` 新增 `render_ms`、`paint_ms`、`blit_ms`、`scan_refresh_ms`、`scan_loop_ms`，便于定位卡顿来源。
+
 ## 退出与移除
 
 点击“退出 ESP”，或运行 `停止物资ESP.ps1`。退出后标记消失；本次任务未改写游戏安装文件或存档。退出程序后可删除本任务目录。

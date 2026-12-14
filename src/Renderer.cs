@@ -11,6 +11,7 @@ using System.Collections.Generic;
 namespace SN2ESP {
 internal sealed class Painter:IDisposable {
     readonly Dictionary<string,Image> images=new Dictionary<string,Image>();
+    readonly Dictionary<string,Bitmap> sprites=new Dictionary<string,Bitmap>();
     Font font;int fontSize;
     readonly Font hudFont=new Font("Microsoft YaHei UI",9,FontStyle.Regular);
     readonly Font hudSmall=new Font("Microsoft YaHei UI",8,FontStyle.Regular);
@@ -26,8 +27,8 @@ internal sealed class Painter:IDisposable {
         try {using(Image source=Image.FromFile(full)){ im=new Bitmap(source); } images[full]=im;return im;}catch{return null;}
     }
     internal void Draw(Graphics g,int width,int height,Frame frame,Settings s,bool status) {
-        g.SmoothingMode=SmoothingMode.AntiAlias;g.CompositingQuality=CompositingQuality.HighQuality;
-        g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+        g.SmoothingMode=SmoothingMode.AntiAlias;g.CompositingQuality=CompositingQuality.HighSpeed;
+        g.TextRenderingHint=TextRenderingHint.AntiAliasGridFit;g.InterpolationMode=InterpolationMode.NearestNeighbor;
         Visible=0;Eligible=0;
         if(font==null||fontSize!=s.FontSize){if(font!=null)font.Dispose();fontSize=s.FontSize;font=new Font("Microsoft YaHei UI",fontSize,FontStyle.Regular,GraphicsUnit.Pixel);}
         bool fresh=frame.Camera!=null&&(DateTime.UtcNow-frame.Time).TotalSeconds<1.5;
@@ -52,14 +53,13 @@ internal sealed class Painter:IDisposable {
                 RectangleF box=new RectangleF(p.X-size/2-2,p.Y-size/2-2,size+4,size+4);
                 if(s.AvoidOverlap&&occupied.Any(b=>b.IntersectsWith(box)))continue;
                 occupied.Add(box);
-                DrawMarker(g,p,shape,size,color,a.Category,rule==null?null:LoadIcon(rule.Icon));
+                DrawMarkerCached(g,p,shape,size,color,a.Category,rule==null?null:LoadIcon(rule.Icon));
                 if(s.Labels||s.Distances) {
                     string text=(s.Labels?name:"")+(s.Labels&&s.Distances?"  ":"")+(s.Distances?a.Distance.ToString("0")+"m":"");
                     SizeF ts=g.MeasureString(text,font);float tx=p.X,ty=p.Y+size/2+3;
                     RectangleF label=new RectangleF(tx-ts.Width/2-3,ty-1,ts.Width+6,ts.Height+2);
                     if(!s.AvoidOverlap||!occupied.Any(b=>b.IntersectsWith(label))) {
                         using(Brush bg=new SolidBrush(Color.FromArgb(155,10,18,24)))g.FillRectangle(bg,label);
-                        using(Brush shadow=new SolidBrush(Color.FromArgb(220,0,0,0)))g.DrawString(text,font,shadow,new PointF(tx+1,ty+1),centered);
                         using(Brush fg=new SolidBrush(Color.FromArgb(s.Opacity*255/100,238,246,250)))g.DrawString(text,font,fg,new PointF(tx,ty),centered);
                         occupied.Add(label);
                     }
@@ -111,10 +111,28 @@ internal sealed class Painter:IDisposable {
             } else {g.DrawEllipse(pen,x-r*.75f,y-r*.75f,size*.75f,size*.75f);g.DrawLine(pen,x-r*.5f,y,x+r*.5f,y);g.DrawLine(pen,x,y-r*.5f,x,y+r*.5f);}
         }
     }
-    public void Dispose() {if(font!=null)font.Dispose();hudFont.Dispose();hudSmall.Dispose();centered.Dispose();foreach(Image i in images.Values)i.Dispose();images.Clear();}
+    void DrawMarkerCached(Graphics g,PointF p,string shape,float size,Color color,string category,Image icon) {
+        if(icon!=null){float r=size/2;g.DrawImage(icon,new RectangleF(p.X-r,p.Y-r,size,size));return;}
+        string key=shape+"|"+(int)size+"|"+color.ToArgb()+"|"+category;
+        Bitmap sprite;
+        if(!sprites.TryGetValue(key,out sprite)){
+            int pad=(int)Math.Ceiling(size)+16;
+            sprite=new Bitmap(pad*2,pad*2,PixelFormat.Format32bppPArgb);
+            using(Graphics sg=Graphics.FromImage(sprite)){
+                sg.SmoothingMode=SmoothingMode.AntiAlias;
+                DrawMarker(sg,new PointF(pad,pad),shape,size,color,category,null);
+            }
+            if(sprites.Count>256){foreach(Bitmap b in sprites.Values)b.Dispose();sprites.Clear();}
+            sprites[key]=sprite;
+        }
+        g.DrawImage(sprite,p.X-sprite.Width/2f,p.Y-sprite.Height/2f);
+    }
+    public void Dispose() {if(font!=null)font.Dispose();hudFont.Dispose();hudSmall.Dispose();centered.Dispose();foreach(Image i in images.Values)i.Dispose();images.Clear();foreach(Bitmap b in sprites.Values)b.Dispose();sprites.Clear();}
 }
 internal sealed class Overlay:Form {
     IntPtr dc,dib,old;Bitmap bitmap;Graphics graphics;Size canvas;
+    internal int PaintMs,BlitMs;
+    string lastSignature;
     internal readonly Painter Painter=new Painter();
     internal Overlay() {FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;Text="Subnautica 2 · 物资标记";}
     protected override bool ShowWithoutActivation {get{return true;}}
@@ -134,12 +152,20 @@ internal sealed class Overlay:Form {
     }
     internal void Render(Rectangle bounds,Frame frame,Settings s,Rectangle menuBounds) {
         if(bounds.Width<100||bounds.Height<100){Hide();return;}
-        EnsureCanvas(bounds.Size);graphics.ResetClip();graphics.Clear(Color.Transparent);
+        string signature=bounds.Width+":"+bounds.Height+":"+(long)(frame.Camera.Position.X*2)+":"+(long)(frame.Camera.Position.Y*2)+":"+(long)(frame.Camera.Position.Z*2)+":"+(long)(frame.Camera.Yaw*10)+":"+(long)(frame.Player.X*2)+":"+(long)(frame.Player.Y*2)+":"+(long)(frame.Player.Z*2)
+            +":"+s.Enabled+":"+s.Shape+":"+s.MaxDistance+":"+s.MarkerSize+":"+s.FontSize+":"+s.Opacity+":"+s.Labels+":"+s.Distances+":"+s.MaxMarkers+":"+s.AvoidOverlap+":"+s.Ores+":"+s.Plants+":"+s.Tech+":"+s.Organic+":"+s.Other+":"+s.Rules.Count+":"+s.HiddenClasses.Count+":"+menuBounds
+            +":"+frame.Resources.Length+":"+frame.FilteredGathered+":"+frame.FilteredHidden+":"+frame.FilteredOpened+":"+frame.FilteredEmpty+":"+frame.FilteredUsed+":"+frame.FilteredUnlocked;
+        if(signature==lastSignature)return;
+        lastSignature=signature;
+        EnsureCanvas(bounds.Size);System.Diagnostics.Stopwatch clock=System.Diagnostics.Stopwatch.StartNew();
+        graphics.ResetClip();graphics.Clear(Color.Transparent);
         if(!menuBounds.IsEmpty){menuBounds.Offset(-bounds.X,-bounds.Y);graphics.ExcludeClip(menuBounds);}
-        Painter.Draw(graphics,bounds.Width,bounds.Height,frame,s,true);graphics.Flush();
+        Painter.Draw(graphics,bounds.Width,bounds.Height,frame,s,true);
+        PaintMs=(int)clock.ElapsedMilliseconds;clock.Restart();
         Native.POINT pt=new Native.POINT(bounds.X,bounds.Y),src=new Native.POINT(0,0);Native.SIZE size=new Native.SIZE(bounds.Width,bounds.Height);
         Native.BLENDFUNCTION blend=new Native.BLENDFUNCTION{Operation=0,Flags=0,Alpha=255,Format=1};
         if(!Visible)Show();Native.UpdateLayeredWindow(Handle,IntPtr.Zero,ref pt,ref size,dc,ref src,0,ref blend,2);
+        BlitMs=(int)clock.ElapsedMilliseconds;
     }
     protected override void Dispose(bool disposing) {if(disposing){ReleaseCanvas();Painter.Dispose();}base.Dispose(disposing);}
 }

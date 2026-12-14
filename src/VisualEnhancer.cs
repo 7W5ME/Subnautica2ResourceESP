@@ -115,7 +115,7 @@ internal sealed class VisualEnhancer:IDisposable {
     internal void Update(Settings s,ulong pawn,long now){
         if(now<nextUpdate)return;nextUpdate=now+100;Writes=0;Failures=0;validationCache.Clear();
         bool enabled=Active(s);
-        if(enabled&&(!wasEnabled||now>=nextDiscover)){Discover(pawn);nextDiscover=now+3000;}
+        if(enabled&&(!wasEnabled||now>=nextDiscover)){Discover(pawn);nextDiscover=now+10000;}
         foreach(Patch p in patches.Values.ToArray()){
             if(!Guard(p)||(!GroupEnabled(p.Group,s)&&Restore(p)))patches.Remove(p.Address);
         }
