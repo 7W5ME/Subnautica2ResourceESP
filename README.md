@@ -37,7 +37,7 @@ v2.3 包含视觉增强、无需物资合成与 1–100 倍材料拾取。拾取
 - 移动与冲刺（v2.4）：自定义移动速度 0.10–10.00 倍（行走 / 游泳 / 蹲行），自定义冲刺距离 1–100 米；按游戏实测曲线（5000→约 8.7 米、11767→23.3 米、19500→约 47 米）反算 `GA_FinsDash_C.Dash Acceleration`，关闭后恢复原加速度。实际距离受地形与碰撞影响。
 - 冲刺无冷却（v2.5）：清空冲刺能力实例的冷却效果绑定（原 5 秒 `GE_FinsDash_Cooldown_C`），可连续冲刺；关闭或退出时恢复原绑定。
 - 长臂猿（v2.7）：无视交互与拾取距离。把 `GA_Interact_C.MaxDistance`、`GA_Pickup_C.MaxDistance`（厘米）与 `GA_Pickup_C.MaxPickupDistanceMeters`（米）写为 2–2000 米的设定值，准星对着远处目标即可互动 / 拾取；关闭或退出恢复原版 2 米。`status.json` 增加 `long_arm` 节点。
-- 自动摸鱼（v2.8）：自动拾取附近 3–300 米内的可抓鱼类，不转视角、不按键。ESP 自动安装游戏内脚本 `ue4ss/Mods/ZZAutoFish`，由脚本在游戏线程调用玩家背包的 `UWEInventoryComponent.PickupItem(鱼Actor)`；ESP 只交换 `autofish.cfg` / `autofish.status`。需要已安装 UE4SS，首次安装后按一次 Ctrl+R 热重载或重启游戏。`status.json` 增加 `auto_pickup` 节点。
+- 自动摸鱼（v2.8）：独立第 7 页“自动拾取”，带可勾选的鱼类列表与 3–300 米范围；不转视角、不按键。ESP 自动安装游戏内脚本 `ue4ss/Mods/ZZAutoFish`，由脚本在游戏线程调用玩家背包的 `UWEInventoryComponent.PickupItem(鱼Actor)`；ESP 只交换 `autofish.cfg` / `autofish.status`。需要已安装 UE4SS，首次安装后按一次 Ctrl+R 热重载或重启游戏。`status.json` 增加 `auto_pickup` 节点。
 - 显示流畅度（v2.6）：先发布相机坐标再分片扫描（40ms/片），标记位图缓存、去掉文字阴影第二遍绘制、静止时跳过重绘与叠加层更新；状态行仍显示标记数量。
 - 补给箱处理：空箱直接过滤。
 - 蓝图过滤：已解锁的科技目标不再显示；未解锁碎片保留。

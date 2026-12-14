@@ -18,6 +18,23 @@ public class Rule {
     public Rule() {}
     public Rule(string word,string label,string color) { Keyword=word;Label=label;Color=color; }
 }
+internal static class AutoPickupCatalog {
+    internal static readonly string[] Classes={
+        "BP_SpineyTail_C","BP_Pneumo_C","BP_JellyRing_C","BP_WaterSlug_C","BP_Sandspear_Juvenile_C",
+        "BP_Halfmoon_C","BP_Quadrate_C","BP_SeaOlive_C","BP_Geordie_C","BP_ElectricGeordie_C",
+        "BP_FlashSlug_C","BP_ScoutRay_C","BP_Houndgar_C","BP_Marrowbreach_C","BP_NibblerShark_C",
+        "BP_Seafrog_C","BP_FlashFish_C"
+    };
+    internal static readonly string[] Labels={
+        "脊尾鱼","Pneumo","水母环","水蛞蝓","沙矛幼体","半月鱼","方鱼","海橄榄","Geordie","电Geordie",
+        "闪光蛞蝓","侦察鳐","猎犬鱼","髓裂鱼","啃咬鲨","海蛙","闪光鱼"
+    };
+    internal static List<string> DefaultList(){return new List<string>(Classes);}
+    internal static string Label(string cls){
+        for(int i=0;i<Classes.Length;i++)if(Classes[i]==cls)return Labels[i];
+        return cls;
+    }
+}
 public class Settings {
     public int Version=3;
     public bool Enabled=true,Labels=true,Distances=true,AvoidOverlap=true,ShowStatus=true;
@@ -39,6 +56,7 @@ public class Settings {
     public bool AutoPickupEnabled=false;
     public int AutoPickupMeters=30;
     public string AutoPickupKey="E";
+    public List<string> AutoPickupClasses=AutoPickupCatalog.DefaultList();
     public List<string> HiddenForms=new List<string>();
     public List<string> KnownResourceClasses=new List<string>();
     public List<string> HiddenClasses=new List<string>();
@@ -54,6 +72,8 @@ public class Settings {
         LongArmMeters=Math.Max(2,Math.Min(2000,LongArmMeters));
         AutoPickupMeters=Math.Max(3,Math.Min(300,AutoPickupMeters));
         if(AutoPickupKey!="E"&&AutoPickupKey!="F"&&AutoPickupKey!="左键"&&AutoPickupKey!="右键")AutoPickupKey="E";
+        if(AutoPickupClasses==null)AutoPickupClasses=AutoPickupCatalog.DefaultList();
+        AutoPickupClasses=AutoPickupClasses.Where(c=>!string.IsNullOrEmpty(c)).Distinct().ToList();
         if(Shape!="点" && Shape!="菱形" && Shape!="图标") Shape="菱形";
         if(Rules==null) Rules=new List<Rule>(); if(HiddenClasses==null) HiddenClasses=new List<string>();
         if(HiddenForms==null)HiddenForms=new List<string>();if(KnownResourceClasses==null)KnownResourceClasses=new List<string>();

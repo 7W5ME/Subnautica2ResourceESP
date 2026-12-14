@@ -290,8 +290,9 @@ python work\Subnautica2ResourceESP-open\tools\verify_move_travel.py <游戏PID> 
 
 ## 自动摸鱼：附近鱼类自动拾取（2026-12-14）
 
-菜单 → **内存功能** → **自动摸鱼（附近鱼类自动拾取）**：
+菜单 → **自动拾取**（左侧第 7 页，独立列表页）：
 
+- 页面顶部是“自动拾取列表”：勾选需要自动拾取的鱼类（脊尾鱼、Pneumo、水母环、水蛞蝓、沙矛幼体、半月鱼、方鱼、海橄榄、Geordie、电Geordie、闪光蛞蝓、侦察鳐、猎犬鱼、髓裂鱼、啃咬鲨、海蛙、闪光鱼），取消勾选即不再拾取该类。
 - 勾选“启用自动拾鱼”，设置 3–300 米范围（默认 30 米）。不需要瞄准、不移动视角、不发送按键。
 - 首次运行 ESP 时会自动安装游戏内脚本到 `ue4ss/Mods/ZZAutoFish/Scripts/main.lua`，并把 `ZZAutoFish : 1` 追加到 `ue4ss/Mods/mods.txt`（已有备份）。已安装 UE4SS 的游戏无需手动拷贝；安装后在游戏里按一次 **Ctrl+R** 热重载，或重启游戏。
 - 脚本在游戏线程每 0.4 秒扫描附近的可抓鱼类（脊尾鱼、Pneumo、JellyRing、WaterSlug、Sandspear 幼体等），对最近一条调用玩家背包组件的 `UWEInventoryComponent.PickupItem(鱼Actor)`。入包、移除鱼 Actor、背包容量校验全部走游戏自身函数。

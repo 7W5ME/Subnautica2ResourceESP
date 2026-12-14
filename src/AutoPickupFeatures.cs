@@ -16,6 +16,8 @@ local CFG=BASE..[[\autofish.cfg]]
 local STATUS=BASE..[[\autofish.status]]
 local UEHelpers=require(""UEHelpers"")
 local classes={""BP_SpineyTail_C"",""BP_Pneumo_C"",""BP_JellyRing_C"",""BP_WaterSlug_C"",""BP_Sandspear_Juvenile_C"",""BP_Halfmoon_C"",""BP_Quadrate_C"",""BP_SeaOlive_C"",""BP_Geordie_C"",""BP_ElectricGeordie_C"",""BP_FlashSlug_C"",""BP_ScoutRay_C"",""BP_Houndgar_C"",""BP_Marrowbreach_C"",""BP_NibblerShark_C"",""BP_Seafrog_C"",""BP_FlashFish_C""}
+local wanted={}
+for _,c in ipairs(classes) do wanted[c]=true end
 local enabled=true
 local meters=100
 local picked=0
@@ -25,7 +27,7 @@ local function log(s) print(""[""..MOD..""] ""..tostring(s)..""\n"") end
 local function dist(a,b) local dx,dy,dz=a.X-b.X,a.Y-b.Y,a.Z-b.Z; return math.sqrt(dx*dx+dy*dy+dz*dz)/100.0 end
 local function nearest(pawn,maxm)
   local pp=pawn:K2_GetActorLocation(); local best,bestd,bestc=nil,1e18,""""
-  for _,cls in ipairs(classes) do
+  for cls,_v in pairs(wanted) do
     local objs=FindAllOf(cls)
     if objs then for _,o in ipairs(objs) do if o:IsValid() then local p=o:K2_GetActorLocation(); local d=dist(p,pp); if d<bestd then best,bestd,bestc=o,d,cls end end end end
   end
@@ -50,8 +52,14 @@ local function read_cfg()
   local f=io.open(CFG,""r"")
   if f then
     for line in f:lines() do
-      local k,v=line:match(""([%w_]+)=(%-?%d+)"")
-      if k==""enabled"" then enabled=(v==""1"") elseif k==""meters"" then meters=tonumber(v) end
+      local k,v=line:match(""([%w_]+)=(.*)"")
+      if k==""enabled"" then enabled=(v==""1"")
+      elseif k==""meters"" then meters=tonumber(v) or meters
+      elseif k==""classes"" then
+        local set={}
+        for c in v:gmatch(""[^,]+"") do set[c]=true end
+        if next(set)~=nil then wanted=set end
+      end
     end
     f:close()
   end
@@ -82,7 +90,7 @@ loop()
 log(""loaded v10"")
 ";
     readonly string cfgPath,statusPath;
-    bool lastEnabled;int lastMeters;long lastWrite,lastRead;
+    bool lastEnabled;int lastMeters;string lastClasses="";long lastWrite,lastRead;
     internal string Status="自动摸鱼未启用";
     internal bool Applied;
     internal int Count;
@@ -112,8 +120,9 @@ log(""loaded v10"")
     }
     internal void Update(Settings s,long now){
         bool enabled=s.AutoPickupEnabled;int meters=Math.Max(3,Math.Min(300,s.AutoPickupMeters));
-        if(enabled!=lastEnabled||meters!=lastMeters||now-lastWrite>3000){
-            try{File.WriteAllText(cfgPath,"enabled="+(enabled?1:0)+"\r\nmeters="+meters+"\r\n",new System.Text.UTF8Encoding(false));lastWrite=now;lastEnabled=enabled;lastMeters=meters;}catch{}
+        string classes=string.Join(",",s.AutoPickupClasses??new List<string>());
+        if(enabled!=lastEnabled||meters!=lastMeters||classes!=lastClasses||now-lastWrite>3000){
+            try{File.WriteAllText(cfgPath,"enabled="+(enabled?1:0)+"\r\nmeters="+meters+"\r\nclasses="+classes+"\r\n",new System.Text.UTF8Encoding(false));lastWrite=now;lastEnabled=enabled;lastMeters=meters;lastClasses=classes;}catch{}
         }
         if(now-lastRead>500){
             lastRead=now;

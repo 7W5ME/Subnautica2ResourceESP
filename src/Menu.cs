@@ -62,6 +62,7 @@ internal sealed class Menu:Form {
     readonly CheckBox autoPickup=new CheckBox();
     readonly NumericUpDown autoPickupMeters=new NumericUpDown();
     readonly ComboBox autoPickupKey=new ComboBox();
+    readonly CheckedListBox autoPickupList=new CheckedListBox();
     readonly Label autoPickupStatus=new Label();
     readonly Dictionary<string,CheckBox> checks=new Dictionary<string,CheckBox>();
     readonly Dictionary<string,NumericUpDown> numbers=new Dictionary<string,NumericUpDown>();
@@ -81,9 +82,9 @@ internal sealed class Menu:Form {
         status.Dock=DockStyle.Bottom;status.Height=19;status.ForeColor=Color.FromArgb(102,191,255);status.Text="正在连接当前存档…";header.Controls.Add(status);
         header.Controls.SetChildIndex(status,0);header.Controls.SetChildIndex(title,2);
         host.Dock=DockStyle.Fill;host.BackColor=Color.FromArgb(22,24,29);host.Padding=new Padding(0);
-        Panel display=Page(),mapPage=Page(),list=Page(),custom=Page(),memory=Page(),visual=Page();
-        foreach(Panel page in new[]{display,mapPage,list,custom,memory,visual})host.Controls.Add(page);
-        BuildDisplay(display);BuildMap(mapPage);BuildResources(list);BuildRules(custom);BuildMemory(memory);BuildVisual(visual);
+        Panel display=Page(),mapPage=Page(),list=Page(),custom=Page(),memory=Page(),visual=Page(),pickup=Page();
+        foreach(Panel page in new[]{display,mapPage,list,custom,memory,visual,pickup})host.Controls.Add(page);
+        BuildDisplay(display);BuildMap(mapPage);BuildResources(list);BuildRules(custom);BuildMemory(memory);BuildVisual(visual);BuildPickupPage(pickup);
         FlowLayoutPanel footer=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=54,Padding=new Padding(24,9,24,8),FlowDirection=FlowDirection.LeftToRight,BackColor=Color.FromArgb(25,27,32)};
         Button hide=Button("收起菜单",delegate{Hide();FocusGame();});hide.Width=120;footer.Controls.Add(hide);
         Button refresh=Button("重新扫描",delegate{if(RescanRequested!=null)RescanRequested();RefreshResources(true);});refresh.Width=110;footer.Controls.Add(refresh);
@@ -104,7 +105,7 @@ internal sealed class Menu:Form {
         Panel spacer=new Panel{Dock=DockStyle.Top,Height=23};
         Panel bottom=new Panel{Dock=DockStyle.Bottom,Height=100,Padding=new Padding(8,11,8,0)};
         Label tip=new Label{Text="Insert / F6 / F9\n打开菜单\nF8  世界地图\nF10  开关物资显示",Dock=DockStyle.Fill,ForeColor=Color.FromArgb(102,112,125),Font=new Font(Font.FontFamily,8),AutoSize=false};bottom.Controls.Add(tip);
-        string[] labels={"◈  显示设置","◉  世界地图","▦  物资筛选","✦  自定义规则","⚙  内存功能","☀  视觉增强"};
+        string[] labels={"◈  显示设置","◉  世界地图","▦  物资筛选","✦  自定义规则","⚙  内存功能","☀  视觉增强","◎  自动拾取"};
         for(int i=0;i<labels.Length;i++){
             int index=i;Button b=new Button{Text=labels[i],Tag=index,Height=43,Dock=DockStyle.Top,FlatStyle=FlatStyle.Flat,TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(13,0,0,0),Font=new Font(Font.FontFamily,9.5f),BackColor=Color.Transparent,ForeColor=Color.FromArgb(184,193,204),Cursor=Cursors.Hand,TabStop=false};
             b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=Color.FromArgb(31,48,64);b.Click+=delegate{ShowPage(index);};navButtons.Add(b);
@@ -143,7 +144,7 @@ internal sealed class Menu:Form {
             b.ForeColor=selected?Color.White:Color.FromArgb(184,193,204);
             b.Font=new Font(Font.FontFamily,9.5f,selected?FontStyle.Bold:FontStyle.Regular);
         }
-        string[] names={"RESOURCE ESP  /  显示设置","RESOURCE ESP  /  世界地图","RESOURCE ESP  /  物资筛选","RESOURCE ESP  /  自定义规则","RESOURCE ESP  /  内存功能","RESOURCE ESP  /  视觉增强"};
+        string[] names={"RESOURCE ESP  /  显示设置","RESOURCE ESP  /  世界地图","RESOURCE ESP  /  物资筛选","RESOURCE ESP  /  自定义规则","RESOURCE ESP  /  内存功能","RESOURCE ESP  /  视觉增强","RESOURCE ESP  /  自动拾取"};
         sectionTitle.Text=pageIndex>=0&&pageIndex<names.Length?names[pageIndex]:"RESOURCE ESP";
     }
     internal void FocusGame(){Frame f=engine.Latest;if(f.Window!=IntPtr.Zero)Native.Foreground(f.Window,false);}
@@ -252,7 +253,6 @@ internal sealed class Menu:Form {
         body.Controls.Add(new Label{Text="说明：开关立即写入当前进程，关闭开关时会恢复对应速率标量 1.0 与伤害倍率 1.0。生命 / 氧气 / 食物 / 水分每 100ms 刷新。",Width=650,Height=38,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
         BuildMovement(body);
         BuildLongArm(body);
-        BuildAutoPickup(body);
         body.Controls.Add(new Label{Text="合成与资源拾取",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
         noCraftMaterials.Text="无需物资合成";noCraftMaterials.AutoSize=true;noCraftMaterials.Margin=new Padding(0,9,0,5);
         noCraftMaterials.CheckedChanged+=delegate{if(!loading)ApplyEconomy();};body.Controls.Add(noCraftMaterials);
@@ -321,28 +321,46 @@ internal sealed class Menu:Form {
     internal void SetLongArm(bool enabled,int meters){
         loading=true;longArm.Checked=enabled;longArmMeters.Value=Math.Max(2,Math.Min(2000,meters));loading=false;ApplyLongArm();
     }
-    void BuildAutoPickup(FlowLayoutPanel body){
-        body.Controls.Add(new Label{Text="自动摸鱼（附近鱼类自动拾取）",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
+    sealed class FishItem {
+        internal string Cls,Label;
+        internal FishItem(string cls,string label){Cls=cls;Label=label;}
+        public override string ToString(){return Label+"  ·  "+Cls;}
+    }
+    void BuildPickupPage(Panel page){
+        FlowLayoutPanel body=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,BackColor=Color.FromArgb(22,24,29),Padding=new Padding(22,14,22,10)};
+        page.Controls.Add(body);
+        body.Controls.Add(new Label{Text="自动拾取列表",Font=new Font(Font.FontFamily,14,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,2,0,2),ForeColor=Color.White});
+        body.Controls.Add(new Label{Text="勾选需要自动拾取的鱼类。脚本在游戏线程扫描范围内最近的一条并调用背包原生拾取，不转视角、不按键。",Width=700,Height=38,ForeColor=Color.FromArgb(154,183,196)});
         autoPickup.Text="启用自动拾鱼";autoPickup.AutoSize=true;autoPickup.Margin=new Padding(0,9,0,5);
         autoPickup.CheckedChanged+=delegate{if(!loading)ApplyAutoPickup();};body.Controls.Add(autoPickup);
         FlowLayoutPanel rangeRow=Row("自动拾取范围（米）");autoPickupMeters.Minimum=3;autoPickupMeters.Maximum=300;autoPickupMeters.Increment=5;autoPickupMeters.Value=30;autoPickupMeters.Width=95;
         autoPickupMeters.BackColor=Color.FromArgb(25,43,55);autoPickupMeters.ForeColor=ForeColor;autoPickupMeters.ValueChanged+=delegate{if(!loading)ApplyAutoPickup();};rangeRow.Controls.Add(autoPickupMeters);
         foreach(int meters in new[]{10,30,50,100}){int n=meters;Button quick=Button(n+" 米",delegate{autoPickupMeters.Value=n;});quick.Width=72;rangeRow.Controls.Add(quick);}body.Controls.Add(rangeRow);
-        FlowLayoutPanel keyRow=Row("拾取按键");autoPickupKey.DropDownStyle=ComboBoxStyle.DropDownList;autoPickupKey.Width=110;
-        autoPickupKey.BackColor=Color.FromArgb(25,43,55);autoPickupKey.ForeColor=ForeColor;autoPickupKey.Items.AddRange(new object[]{"E","F","左键","右键"});
-        autoPickupKey.SelectedIndex=0;autoPickupKey.SelectedIndexChanged+=delegate{if(!loading)ApplyAutoPickup();};keyRow.Controls.Add(autoPickupKey);body.Controls.Add(keyRow);
-        body.Controls.Add(new Label{Text="把范围内最近的鱼设为强制悬停目标，再由游戏自己的拾取流程完成抓取；只在游戏窗口处于前台时发送一次按键，不调用游戏函数、不跨线程写逻辑。默认 30 米，可调 3–300 米。",Width=640,Height=55,ForeColor=Color.FromArgb(154,183,196)});
         Button resetAuto=Button("关闭自动拾鱼",delegate{SetAutoPickup(false,30,"E");});resetAuto.Width=170;body.Controls.Add(resetAuto);
-        autoPickupStatus.Width=640;autoPickupStatus.Height=40;autoPickupStatus.ForeColor=Color.FromArgb(146,196,211);autoPickupStatus.Text="自动拾取：等待游戏连接…";body.Controls.Add(autoPickupStatus);
+        autoPickupStatus.Width=700;autoPickupStatus.Height=40;autoPickupStatus.ForeColor=Color.FromArgb(146,196,211);autoPickupStatus.Text="自动拾取：等待游戏连接…";body.Controls.Add(autoPickupStatus);
+        body.Controls.Add(new Label{Text="可拾取鱼类（勾选生效）",Font=new Font(Font.FontFamily,10,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,12,0,3),ForeColor=Color.White});
+        autoPickupList.Width=700;autoPickupList.Height=300;autoPickupList.CheckOnClick=true;autoPickupList.IntegralHeight=false;
+        autoPickupList.BackColor=Color.FromArgb(20,35,46);autoPickupList.ForeColor=ForeColor;autoPickupList.BorderStyle=BorderStyle.None;
+        loading=true;
+        foreach(string cls in AutoPickupCatalog.Classes){
+            FishItem item=new FishItem(cls,AutoPickupCatalog.Label(cls));
+            autoPickupList.Items.Add(item,current.AutoPickupClasses.Contains(cls));
+        }
+        loading=false;
+        autoPickupList.ItemCheck+=delegate{if(loading||!IsHandleCreated)return;BeginInvoke((Action)ApplyAutoPickup);};
+        body.Controls.Add(autoPickupList);
+        body.Controls.Add(new Label{Text="列表变更会即时写入 autofish.cfg；游戏内脚本每 0.4 秒读取一次。首次运行需要在游戏里按一次 Ctrl+R 或重启游戏加载脚本。",Width=700,Height=38,ForeColor=Color.FromArgb(129,151,166)});
     }
     void ApplyAutoPickup(){
         current.AutoPickupEnabled=autoPickup.Checked;current.AutoPickupMeters=(int)autoPickupMeters.Value;
-        current.AutoPickupKey=autoPickupKey.SelectedItem==null?"E":autoPickupKey.SelectedItem.ToString();
+        List<string> classes=new List<string>();
+        foreach(object item in autoPickupList.CheckedItems){FishItem fish=item as FishItem;if(fish!=null)classes.Add(fish.Cls);}
+        current.AutoPickupClasses=classes;
         Save();autoPickupStatus.Text="设置已保存，等待应用…";
     }
     internal void SetAutoPickup(bool enabled,int meters,string key){
         loading=true;autoPickup.Checked=enabled;autoPickupMeters.Value=Math.Max(3,Math.Min(300,meters));
-        autoPickupKey.SelectedItem=(key=="F"||key=="左键"||key=="右键")?key:"E";loading=false;ApplyAutoPickup();
+        current.AutoPickupKey=(key=="F"||key=="左键"||key=="右键")?key:"E";loading=false;ApplyAutoPickup();
     }
     void VisualCheck(FlowLayoutPanel body,CheckBox box,string text,string description){
         box.Text=text;box.AutoSize=true;box.Font=new Font(Font.FontFamily,10,FontStyle.Bold);box.Margin=new Padding(0,10,0,3);
@@ -602,6 +620,7 @@ internal sealed class Menu:Form {
     internal void ShowMap(){ShowMenu();ShowPage(1);map.Invalidate();}
     internal void ShowMemory(){ShowMenu();ShowPage(4);}
     internal void ShowVisual(){ShowMenu();ShowPage(5);}
+    internal void ShowPickup(){ShowMenu();ShowPage(6);}
     internal void ApplyVisualPreset(bool enabled){SetVisualPreset(enabled);}
     internal void VerifyVisualUi(){
         verifyingVisualUi=true;
@@ -677,13 +696,17 @@ internal sealed class Menu:Form {
         if(current.AutoPickupMeters!=3)throw new Exception("Auto pickup lower bound failed");
         autoPickupMeters.Value=autoPickupMeters.Maximum;
         if(current.AutoPickupMeters!=300)throw new Exception("Auto pickup upper bound failed");
-        autoPickupKey.SelectedItem="右键";
+        SetAutoPickup(true,45,"右键");
         if(current.AutoPickupKey!="右键")throw new Exception("Auto pickup key event failed");
+        autoPickupList.SetItemChecked(1,false);ApplyAutoPickup();
+        if(current.AutoPickupClasses.Contains(AutoPickupCatalog.Classes[1]))throw new Exception("Auto pickup list uncheck failed");
+        autoPickupList.SetItemChecked(1,true);ApplyAutoPickup();
+        if(!current.AutoPickupClasses.Contains(AutoPickupCatalog.Classes[1]))throw new Exception("Auto pickup list recheck failed");
         SetAutoPickup(false,30,"E");
         if(current.AutoPickupEnabled||current.AutoPickupMeters!=30||current.AutoPickupKey!="E")throw new Exception("Auto pickup reset failed");
         original.AutoPickupEnabled=current.AutoPickupEnabled;original.AutoPickupMeters=current.AutoPickupMeters;original.AutoPickupKey=current.AutoPickupKey;
         if(Files.Json.Serialize(original)!=Files.Json.Serialize(current))throw new Exception("Unrelated auto pickup settings changed");
-        ShowMemory();PerformLayout();pages[4].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)autoPickup.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,autoPickup.Top-40);
+        ShowPickup();PerformLayout();pages[6].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)autoPickup.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,autoPickup.Top-40);
         using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/autopickup-menu.png"),ImageFormat.Png);}
         Files.WriteJson("evidence/autopickup-ui-test.json",new{passed=true,checks=new[]{"memory auto pickup section","enable switch","range meters numeric event","bounds 3..300","key selection","reset","unrelated settings preserved","settings file untouched"}});Hide();
     }
