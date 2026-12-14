@@ -56,6 +56,13 @@ internal sealed class Menu:Form {
     readonly CheckBox customMoveSpeed=new CheckBox(),customDashDistance=new CheckBox(),dashNoCooldown=new CheckBox();
     readonly NumericUpDown moveSpeed=new NumericUpDown(),dashDistance=new NumericUpDown();
     readonly Label movementStatus=new Label();
+    readonly CheckBox longArm=new CheckBox();
+    readonly NumericUpDown longArmMeters=new NumericUpDown();
+    readonly Label longArmStatus=new Label();
+    readonly CheckBox autoPickup=new CheckBox();
+    readonly NumericUpDown autoPickupMeters=new NumericUpDown();
+    readonly ComboBox autoPickupKey=new ComboBox();
+    readonly Label autoPickupStatus=new Label();
     readonly Dictionary<string,CheckBox> checks=new Dictionary<string,CheckBox>();
     readonly Dictionary<string,NumericUpDown> numbers=new Dictionary<string,NumericUpDown>();
     readonly System.Windows.Forms.Timer statusTimer=new System.Windows.Forms.Timer();
@@ -244,6 +251,8 @@ internal sealed class Menu:Form {
         body.Controls.Add(attributeStatus);
         body.Controls.Add(new Label{Text="说明：开关立即写入当前进程，关闭开关时会恢复对应速率标量 1.0 与伤害倍率 1.0。生命 / 氧气 / 食物 / 水分每 100ms 刷新。",Width=650,Height=38,ForeColor=Color.FromArgb(129,151,166),Margin=new Padding(0,8,0,0)});
         BuildMovement(body);
+        BuildLongArm(body);
+        BuildAutoPickup(body);
         body.Controls.Add(new Label{Text="合成与资源拾取",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
         noCraftMaterials.Text="无需物资合成";noCraftMaterials.AutoSize=true;noCraftMaterials.Margin=new Padding(0,9,0,5);
         noCraftMaterials.CheckedChanged+=delegate{if(!loading)ApplyEconomy();};body.Controls.Add(noCraftMaterials);
@@ -293,6 +302,47 @@ internal sealed class Menu:Form {
     internal void SetMovement(bool speedEnabled,int speedPercent,bool dashEnabled,int meters,bool noCooldown=false){
         loading=true;customMoveSpeed.Checked=speedEnabled;moveSpeed.Value=Math.Max(10,Math.Min(1000,speedPercent))/100m;
         customDashDistance.Checked=dashEnabled;dashDistance.Value=Math.Max(1,Math.Min(100,meters));dashNoCooldown.Checked=noCooldown;loading=false;ApplyMovement();
+    }
+    void BuildLongArm(FlowLayoutPanel body){
+        body.Controls.Add(new Label{Text="长臂猿（无视距离交互 / 拾取）",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
+        longArm.Text="启用长臂猿";longArm.AutoSize=true;longArm.Margin=new Padding(0,9,0,5);
+        longArm.CheckedChanged+=delegate{if(!loading)ApplyLongArm();};body.Controls.Add(longArm);
+        FlowLayoutPanel reachRow=Row("交互与拾取距离（米）");longArmMeters.Minimum=2;longArmMeters.Maximum=2000;longArmMeters.Increment=10;longArmMeters.Value=50;longArmMeters.Width=95;
+        longArmMeters.BackColor=Color.FromArgb(25,43,55);longArmMeters.ForeColor=ForeColor;longArmMeters.ValueChanged+=delegate{if(!loading)ApplyLongArm();};reachRow.Controls.Add(longArmMeters);
+        foreach(int meters in new[]{10,50,200,500}){int n=meters;Button quick=Button(n+" 米",delegate{longArmMeters.Value=n;});quick.Width=72;reachRow.Controls.Add(quick);}body.Controls.Add(reachRow);
+        body.Controls.Add(new Label{Text="把本机玩家的交互 / 拾取判定距离改为设定值，准星对着远处目标即可互动或拾取。范围 2–2000 米；关闭开关或退出 ESP 时恢复原版距离。",Width=640,Height=55,ForeColor=Color.FromArgb(154,183,196)});
+        Button resetLongArm=Button("关闭长臂猿并恢复",delegate{SetLongArm(false,50);});resetLongArm.Width=190;body.Controls.Add(resetLongArm);
+        longArmStatus.Width=640;longArmStatus.Height=40;longArmStatus.ForeColor=Color.FromArgb(146,196,211);longArmStatus.Text="长臂猿：等待游戏连接…";body.Controls.Add(longArmStatus);
+    }
+    void ApplyLongArm(){
+        current.LongArmEnabled=longArm.Checked;current.LongArmMeters=(int)longArmMeters.Value;
+        Save();longArmStatus.Text="设置已保存，等待应用…";
+    }
+    internal void SetLongArm(bool enabled,int meters){
+        loading=true;longArm.Checked=enabled;longArmMeters.Value=Math.Max(2,Math.Min(2000,meters));loading=false;ApplyLongArm();
+    }
+    void BuildAutoPickup(FlowLayoutPanel body){
+        body.Controls.Add(new Label{Text="自动摸鱼（附近鱼类自动拾取）",Font=new Font(Font.FontFamily,12,FontStyle.Bold),AutoSize=true,Margin=new Padding(0,18,0,4),ForeColor=Color.White});
+        autoPickup.Text="启用自动拾鱼";autoPickup.AutoSize=true;autoPickup.Margin=new Padding(0,9,0,5);
+        autoPickup.CheckedChanged+=delegate{if(!loading)ApplyAutoPickup();};body.Controls.Add(autoPickup);
+        FlowLayoutPanel rangeRow=Row("自动拾取范围（米）");autoPickupMeters.Minimum=3;autoPickupMeters.Maximum=300;autoPickupMeters.Increment=5;autoPickupMeters.Value=30;autoPickupMeters.Width=95;
+        autoPickupMeters.BackColor=Color.FromArgb(25,43,55);autoPickupMeters.ForeColor=ForeColor;autoPickupMeters.ValueChanged+=delegate{if(!loading)ApplyAutoPickup();};rangeRow.Controls.Add(autoPickupMeters);
+        foreach(int meters in new[]{10,30,50,100}){int n=meters;Button quick=Button(n+" 米",delegate{autoPickupMeters.Value=n;});quick.Width=72;rangeRow.Controls.Add(quick);}body.Controls.Add(rangeRow);
+        FlowLayoutPanel keyRow=Row("拾取按键");autoPickupKey.DropDownStyle=ComboBoxStyle.DropDownList;autoPickupKey.Width=110;
+        autoPickupKey.BackColor=Color.FromArgb(25,43,55);autoPickupKey.ForeColor=ForeColor;autoPickupKey.Items.AddRange(new object[]{"E","F","左键","右键"});
+        autoPickupKey.SelectedIndex=0;autoPickupKey.SelectedIndexChanged+=delegate{if(!loading)ApplyAutoPickup();};keyRow.Controls.Add(autoPickupKey);body.Controls.Add(keyRow);
+        body.Controls.Add(new Label{Text="把范围内最近的鱼设为强制悬停目标，再由游戏自己的拾取流程完成抓取；只在游戏窗口处于前台时发送一次按键，不调用游戏函数、不跨线程写逻辑。默认 30 米，可调 3–300 米。",Width=640,Height=55,ForeColor=Color.FromArgb(154,183,196)});
+        Button resetAuto=Button("关闭自动拾鱼",delegate{SetAutoPickup(false,30,"E");});resetAuto.Width=170;body.Controls.Add(resetAuto);
+        autoPickupStatus.Width=640;autoPickupStatus.Height=40;autoPickupStatus.ForeColor=Color.FromArgb(146,196,211);autoPickupStatus.Text="自动拾取：等待游戏连接…";body.Controls.Add(autoPickupStatus);
+    }
+    void ApplyAutoPickup(){
+        current.AutoPickupEnabled=autoPickup.Checked;current.AutoPickupMeters=(int)autoPickupMeters.Value;
+        current.AutoPickupKey=autoPickupKey.SelectedItem==null?"E":autoPickupKey.SelectedItem.ToString();
+        Save();autoPickupStatus.Text="设置已保存，等待应用…";
+    }
+    internal void SetAutoPickup(bool enabled,int meters,string key){
+        loading=true;autoPickup.Checked=enabled;autoPickupMeters.Value=Math.Max(3,Math.Min(300,meters));
+        autoPickupKey.SelectedItem=(key=="F"||key=="左键"||key=="右键")?key:"E";loading=false;ApplyAutoPickup();
     }
     void VisualCheck(FlowLayoutPanel body,CheckBox box,string text,string description){
         box.Text=text;box.AutoSize=true;box.Font=new Font(Font.FontFamily,10,FontStyle.Bold);box.Margin=new Padding(0,10,0,3);
@@ -364,6 +414,9 @@ internal sealed class Menu:Form {
         visualBrighten.Checked=current.VisualBrighten;visualExposure.Checked=current.VisualExposure;visualClearWater.Checked=current.VisualClearWater;
         visualNoVignette.Checked=current.VisualNoVignette;visualNoMotionBlur.Checked=current.VisualNoMotionBlur;visualLowBloom.Checked=current.VisualLowBloom;
         visualGamma.Value=current.VisualGamma/100m;visualExposureBias.Value=current.VisualExposureBias/100m;
+        longArm.Checked=current.LongArmEnabled;longArmMeters.Value=Math.Max(2,Math.Min(2000,current.LongArmMeters));
+        autoPickup.Checked=current.AutoPickupEnabled;autoPickupMeters.Value=Math.Max(3,Math.Min(300,current.AutoPickupMeters));
+        autoPickupKey.SelectedItem=current.AutoPickupKey;
         noCraftMaterials.Checked=current.NoCraftMaterials;pickupMultiplierEnabled.Checked=current.PickupMultiplierEnabled;pickupMultiplier.Value=current.PickupMultiplier;
         customMoveSpeed.Checked=current.CustomMoveSpeedEnabled;moveSpeed.Value=Math.Max(10,Math.Min(1000,current.MoveSpeedPercent))/100m;
         customDashDistance.Checked=current.CustomDashDistanceEnabled;dashDistance.Value=Math.Max(1,Math.Min(100,current.DashDistanceMeters));
@@ -532,6 +585,8 @@ internal sealed class Menu:Form {
         visualStatus.Text=f.Camera==null?f.Status:f.VisualStatus;
         craftStatus.Text=f.Camera==null?f.Status:f.CraftStatus;pickupStatus.Text=f.Camera==null?f.Status:f.PickupStatus;
         movementStatus.Text=f.Camera==null?f.Status:f.MovementStatus;
+        longArmStatus.Text=f.Camera==null?f.Status:f.LongArmStatus;
+        autoPickupStatus.Text=f.Camera==null?f.Status:f.AutoPickupStatus;
         status.Text=f.Status+(f.Camera==null?"":"  ·  "+f.Resources.Length+" 个资源点  ·  "+f.ScanMs+"ms / 扫描"+(engine.SeededMap.Length>0?"  ·  地图 "+engine.SeededMap.Length+" 点":"")+(f.FilteredUnlocked>0?"  ·  已隐藏 "+f.FilteredUnlocked+" 个已解锁科技":""));
         string currentCapacity=f.BackpackCapacity>0?f.BackpackCapacity+" 格":"--";
         string containerCapacity=f.BackpackContainerCapacity>0?f.BackpackContainerCapacity+" 格":"--";
@@ -595,6 +650,42 @@ internal sealed class Menu:Form {
         ShowMemory();PerformLayout();pages[4].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)customMoveSpeed.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,customMoveSpeed.Top-40);
         using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/movement-menu.png"),ImageFormat.Png);}
         Files.WriteJson("evidence/movement-ui-test.json",new{passed=true,checks=new[]{"memory movement section","independent enable switches","speed percent/decimal conversion","dash distance meters","dash no-cooldown switch","numeric change events","bounds","reset to original switches and default values","unrelated settings preserved","settings file untouched"}});Hide();
+    }
+    internal void VerifyLongArmUi(){
+        verifyingVisualUi=true;Settings original=current.Clone();
+        SetLongArm(true,120);
+        if(!current.LongArmEnabled||current.LongArmMeters!=120)throw new Exception("Long arm controls failed");
+        longArmMeters.Value=37;
+        if(current.LongArmMeters!=37)throw new Exception("Long arm numeric event failed");
+        SetLongArm(true,9999);
+        if(current.LongArmMeters!=2000)throw new Exception("Long arm upper bound failed");
+        SetLongArm(true,0);
+        if(current.LongArmMeters!=2)throw new Exception("Long arm lower bound failed");
+        SetLongArm(false,50);
+        if(current.LongArmEnabled||current.LongArmMeters!=50)throw new Exception("Long arm reset failed");
+        original.LongArmEnabled=current.LongArmEnabled;original.LongArmMeters=current.LongArmMeters;
+        if(Files.Json.Serialize(original)!=Files.Json.Serialize(current))throw new Exception("Unrelated long arm settings changed");
+        ShowMemory();PerformLayout();pages[4].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)longArm.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,longArm.Top-40);
+        using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/longarm-menu.png"),ImageFormat.Png);}
+        Files.WriteJson("evidence/longarm-ui-test.json",new{passed=true,checks=new[]{"memory long arm section","enable switch","distance meters numeric event","bounds 2..2000","reset to vanilla","unrelated settings preserved","settings file untouched"}});Hide();
+    }
+    internal void VerifyAutoPickupUi(){
+        verifyingVisualUi=true;Settings original=current.Clone();
+        SetAutoPickup(true,45,"左键");
+        if(!current.AutoPickupEnabled||current.AutoPickupMeters!=45||current.AutoPickupKey!="左键")throw new Exception("Auto pickup controls failed");
+        autoPickupMeters.Value=autoPickupMeters.Minimum;
+        if(current.AutoPickupMeters!=3)throw new Exception("Auto pickup lower bound failed");
+        autoPickupMeters.Value=autoPickupMeters.Maximum;
+        if(current.AutoPickupMeters!=300)throw new Exception("Auto pickup upper bound failed");
+        autoPickupKey.SelectedItem="右键";
+        if(current.AutoPickupKey!="右键")throw new Exception("Auto pickup key event failed");
+        SetAutoPickup(false,30,"E");
+        if(current.AutoPickupEnabled||current.AutoPickupMeters!=30||current.AutoPickupKey!="E")throw new Exception("Auto pickup reset failed");
+        original.AutoPickupEnabled=current.AutoPickupEnabled;original.AutoPickupMeters=current.AutoPickupMeters;original.AutoPickupKey=current.AutoPickupKey;
+        if(Files.Json.Serialize(original)!=Files.Json.Serialize(current))throw new Exception("Unrelated auto pickup settings changed");
+        ShowMemory();PerformLayout();pages[4].PerformLayout();FlowLayoutPanel body=(FlowLayoutPanel)autoPickup.Parent;body.PerformLayout();body.AutoScrollPosition=new Point(0,autoPickup.Top-40);
+        using(Bitmap image=new Bitmap(Width,Height)){DrawToBitmap(image,new Rectangle(0,0,Width,Height));image.Save(Files.PathOf("evidence/autopickup-menu.png"),ImageFormat.Png);}
+        Files.WriteJson("evidence/autopickup-ui-test.json",new{passed=true,checks=new[]{"memory auto pickup section","enable switch","range meters numeric event","bounds 3..300","key selection","reset","unrelated settings preserved","settings file untouched"}});Hide();
     }
     protected override void Dispose(bool disposing){if(disposing)statusTimer.Dispose();base.Dispose(disposing);}
 }

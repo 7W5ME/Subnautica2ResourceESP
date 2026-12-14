@@ -26,7 +26,7 @@ foreach ($name in $required) {
 Copy-Item -LiteralPath (Join-Path $payload 'ResourceESP.exe') -Destination (Join-Path $validation 'ResourceESP.exe')
 Copy-Item -LiteralPath (Join-Path $payload 'data') -Destination (Join-Path $validation 'data') -Recurse
 $tests = @()
-foreach ($mode in @('--self-test', '--economy-ui-test', '--visual-ui-test', '--movement-ui-test')) {
+foreach ($mode in @('--self-test', '--economy-ui-test', '--visual-ui-test', '--movement-ui-test', '--longarm-ui-test', '--autopickup-ui-test')) {
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $validation 'ResourceESP.exe'
     $info.WorkingDirectory = $validation

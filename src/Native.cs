@@ -31,6 +31,9 @@ internal static class Native {
     [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool Thread32Next(IntPtr snapshot,ref THREADENTRY entry);
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentProcessId();
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern IntPtr CreateRemoteThread(IntPtr process,IntPtr attributes,uint stackSize,IntPtr start,IntPtr parameter,uint flags,out uint threadId);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern uint WaitForSingleObject(IntPtr handle,uint milliseconds);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern bool GetExitCodeThread(IntPtr thread,out uint exitCode);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] internal static extern IntPtr GetModuleHandleW(string name);
     internal delegate IntPtr KeyboardCallback(int code,IntPtr message,IntPtr data);
     [DllImport("user32.dll",SetLastError=true)] internal static extern IntPtr SetWindowsHookExW(int type,KeyboardCallback callback,IntPtr module,uint thread);
@@ -42,6 +45,29 @@ internal static class Native {
     [DllImport("user32.dll")] internal static extern bool ShowWindow(IntPtr h,int command);
     [DllImport("user32.dll")] internal static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
     [DllImport("user32.dll")] internal static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
+    [DllImport("user32.dll")] internal static extern void mouse_event(uint flags,int dx,int dy,uint data,UIntPtr extra);
+    [StructLayout(LayoutKind.Sequential)] internal struct KEYBDINPUT {public ushort VirtualKey,ScanCode;public uint Flags,Time;public IntPtr Extra;}
+    [StructLayout(LayoutKind.Sequential)] internal struct MOUSEINPUT {public int X,Y;public uint Data,Flags,Time;public IntPtr Extra;}
+    [StructLayout(LayoutKind.Explicit,Size=40)] internal struct INPUT {[FieldOffset(0)]public uint Type;[FieldOffset(8)]public KEYBDINPUT Keyboard;[FieldOffset(8)]public MOUSEINPUT Mouse;}
+    [DllImport("user32.dll",SetLastError=true)] internal static extern uint SendInput(uint count,INPUT[] inputs,int size);
+    internal static void SendKeyboard(ushort virtualKey,bool down){
+        INPUT[] inputs=new INPUT[1];
+        inputs[0].Type=1;
+        inputs[0].Keyboard.VirtualKey=virtualKey;
+        inputs[0].Keyboard.ScanCode=(ushort)MapVirtualKeyW(virtualKey,0);
+        inputs[0].Keyboard.Flags=down?0u:2u;
+        SendInput(1,inputs,Marshal.SizeOf(typeof(INPUT)));
+    }
+    internal static void SendMouseMove(int dx,int dy){
+        INPUT[] inputs=new INPUT[1];
+        inputs[0].Type=0;inputs[0].Mouse.X=dx;inputs[0].Mouse.Y=dy;inputs[0].Mouse.Flags=1;
+        SendInput(1,inputs,Marshal.SizeOf(typeof(INPUT)));
+    }
+    internal static void SendMouseButton(bool right,bool down){
+        INPUT[] inputs=new INPUT[1];
+        inputs[0].Type=0;inputs[0].Mouse.Flags=(uint)(right?(down?0x0008:0x0010):(down?0x0002:0x0004));
+        SendInput(1,inputs,Marshal.SizeOf(typeof(INPUT)));
+    }
     [DllImport("user32.dll")] internal static extern uint MapVirtualKeyW(uint code,uint map);
     [StructLayout(LayoutKind.Sequential)] internal struct KEYBOARD {internal uint Key,Scan,Flags,Time;internal UIntPtr Extra;}
     internal static void Foreground(IntPtr h){Foreground(h,true);}
@@ -63,6 +89,22 @@ internal static class Native {
     internal static IntPtr GameWindow(int pid){IntPtr found=IntPtr.Zero;EnumWindows(delegate(IntPtr h,IntPtr unused){uint p;GetWindowThreadProcessId(h,out p);if(p==(uint)pid&&IsWindowVisible(h)&&GameBounds(h).Width>100){found=h;return false;}return true;},IntPtr.Zero);return found;}
     internal static int WindowGamePid(){int found=0;EnumWindows(delegate(IntPtr h,IntPtr unused){if(!IsWindowVisible(h))return true;uint pid;GetWindowThreadProcessId(h,out pid);IntPtr p=OpenProcess(0x1000,false,(int)pid);if(p==IntPtr.Zero)return true;try{string path=ProcessPath(p);if(path.EndsWith("\\Subnautica2-Win64-Shipping.exe",StringComparison.OrdinalIgnoreCase)){found=(int)pid;return false;}}finally{CloseHandle(p);}return true;},IntPtr.Zero);return found;}
     [DllImport("kernel32.dll",SetLastError=true)] internal static extern IntPtr CreateToolhelp32Snapshot(uint flags,uint pid);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] internal struct MODULEENTRY {
+        public uint Size,ModuleId,ProcessId,GlobalUsage,ProcessUsage;
+        public IntPtr Base;public uint BaseSize;public IntPtr ModuleHandle;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=256)]public string Module;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)]public string ExePath;
+    }
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] internal static extern bool Module32FirstW(IntPtr snapshot,ref MODULEENTRY entry);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] internal static extern bool Module32NextW(IntPtr snapshot,ref MODULEENTRY entry);
+    internal static ulong ModuleBase(int pid,string name){
+        IntPtr s=CreateToolhelp32Snapshot(0x18,(uint)pid);if(s==new IntPtr(-1))return 0;
+        try{
+            MODULEENTRY e=new MODULEENTRY{Size=(uint)Marshal.SizeOf(typeof(MODULEENTRY))};
+            if(Module32FirstW(s,ref e))do{if(string.Equals(e.Module,name,StringComparison.OrdinalIgnoreCase))return (ulong)e.Base.ToInt64();}while(Module32NextW(s,ref e));
+            return 0;
+        }finally{CloseHandle(s);}
+    }
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] internal static extern bool Process32FirstW(IntPtr snapshot,ref PROCESSENTRY entry);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] internal static extern bool Process32NextW(IntPtr snapshot,ref PROCESSENTRY entry);
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] internal struct PROCESSENTRY {public uint Size,Usage,Id;public UIntPtr Heap;public uint ModuleId,Threads,ParentId;public int Priority;public uint Flags;[MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)]public string Exe;}

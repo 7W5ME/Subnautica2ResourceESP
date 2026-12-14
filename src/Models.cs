@@ -34,6 +34,11 @@ public class Settings {
     public int PickupMultiplier=1;
     public bool CustomMoveSpeedEnabled=false,CustomDashDistanceEnabled=false,CustomDashNoCooldown=false;
     public int MoveSpeedPercent=100,DashDistanceMeters=10;
+    public bool LongArmEnabled=false;
+    public int LongArmMeters=50;
+    public bool AutoPickupEnabled=false;
+    public int AutoPickupMeters=30;
+    public string AutoPickupKey="E";
     public List<string> HiddenForms=new List<string>();
     public List<string> KnownResourceClasses=new List<string>();
     public List<string> HiddenClasses=new List<string>();
@@ -46,6 +51,9 @@ public class Settings {
         VisualGamma=Math.Max(220,Math.Min(440,VisualGamma));VisualExposureBias=Math.Max(0,Math.Min(300,VisualExposureBias));
         PickupMultiplier=Math.Max(1,Math.Min(100,PickupMultiplier));
         MoveSpeedPercent=Math.Max(10,Math.Min(1000,MoveSpeedPercent));DashDistanceMeters=Math.Max(1,Math.Min(100,DashDistanceMeters));
+        LongArmMeters=Math.Max(2,Math.Min(2000,LongArmMeters));
+        AutoPickupMeters=Math.Max(3,Math.Min(300,AutoPickupMeters));
+        if(AutoPickupKey!="E"&&AutoPickupKey!="F"&&AutoPickupKey!="左键"&&AutoPickupKey!="右键")AutoPickupKey="E";
         if(Shape!="点" && Shape!="菱形" && Shape!="图标") Shape="菱形";
         if(Rules==null) Rules=new List<Rule>(); if(HiddenClasses==null) HiddenClasses=new List<string>();
         if(HiddenForms==null)HiddenForms=new List<string>();if(KnownResourceClasses==null)KnownResourceClasses=new List<string>();
@@ -159,6 +167,13 @@ internal class Frame {
     public string MovementStatus="移动与冲刺未启用";
     public bool MoveSpeedApplied,DashDistanceApplied,DashNoCooldownApplied;
     public int MovementTargets;
+    public string LongArmStatus="长臂猿未启用";
+    public bool LongArmApplied;
+    public int LongArmTargets;
+    public string AutoPickupStatus="自动拾取未启用";
+    public bool AutoPickupApplied;
+    public int AutoPickupCount;
+    public string AutoPickupTarget="";
     public string Status="等待游戏"; public int Pid; public IntPtr Window;
 }
 internal static class TechFilter {

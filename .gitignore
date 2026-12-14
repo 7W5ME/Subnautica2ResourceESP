@@ -13,6 +13,8 @@ status.json.*
 ResourceESP.log
 error.txt
 *.request
+autofish.cfg
+autofish.status
 evidence/
 icons/
 

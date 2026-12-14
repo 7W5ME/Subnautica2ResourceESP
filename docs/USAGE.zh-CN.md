@@ -269,6 +269,36 @@ python work\Subnautica2ResourceESP-open\tools\verify_move_travel.py <游戏PID> 
 
 执行后先直行游泳数秒，再冲刺一次；报告 `evidence/move-travel-test.json` 的持续速度与冲刺位移。写入 / 读回 / 恢复通过不等于实际位移已按目标生效。
 
+## 长臂猿：无视距离交互 / 拾取（2026-12-14）
+
+菜单 → **内存功能** → **长臂猿（无视距离交互 / 拾取）**：
+
+- 勾选“启用长臂猿”，把“交互与拾取距离”设为 2–2000 米，或点 10 / 50 / 200 / 500 快捷按钮。默认 50 米。
+- 写入本机 Pawn 拥有的能力实例；即使能力在重生 / 重新授予后重建，也会按 `Outer == Pawn` 自动重新发现：
+
+| 对象 | 字段 | 偏移 | 类型 | 原版 |
+| --- | --- | --- | --- | --- |
+| `GA_Interact_C` | `MaxDistance` | `0x3D0` | float（厘米） | 200.0 |
+| `GA_Pickup_C` | `MaxDistance` | `0x3D0` | float（厘米） | 200.0 |
+| `GA_Pickup_C` | `MaxPickupDistanceMeters` | `0x540` | int32（米） | 2 |
+| `WidgetInteractionComponent` | `InteractionDistance` | `0x28C` | float（厘米） | 200.0 |
+| `UWEInteractComponent` | `UWEMaxHoverTargetMeters` | `0xC8` | int32（米） | 50 |
+
+- 写入前保存原值；关闭开关、切换角色或退出 ESP 时按原类型恢复。状态行显示“长臂猿 N 米 · 交互与拾取已写入 · N 个距离参数”，`status.json` 的 `long_arm` 节点同步 `enabled / meters / applied / targets / status`。
+- 本功能只改判定距离，不穿墙：准星对着目标且中间无遮挡时，远处物资可直接拾取，远处开关 / 舱门 / 终端可直接互动。实际是否可交互仍由游戏的目标标签与碰撞决定。
+- 验证：向当前 ESP 发送 `verify-longarm.request`，程序会写入 120 米、读回 int 120 与 float 12000、恢复并写 `evidence/longarm-live-test.json`；`--longarm-ui-test` 校验菜单开关、数值事件、上下界与重置并输出 `evidence/longarm-menu.png`。
+
+## 自动摸鱼：附近鱼类自动拾取（2026-12-14）
+
+菜单 → **内存功能** → **自动摸鱼（附近鱼类自动拾取）**：
+
+- 勾选“启用自动拾鱼”，设置 3–300 米范围（默认 30 米）。不需要瞄准、不移动视角、不发送按键。
+- 首次运行 ESP 时会自动安装游戏内脚本到 `ue4ss/Mods/ZZAutoFish/Scripts/main.lua`，并把 `ZZAutoFish : 1` 追加到 `ue4ss/Mods/mods.txt`（已有备份）。已安装 UE4SS 的游戏无需手动拷贝；安装后在游戏里按一次 **Ctrl+R** 热重载，或重启游戏。
+- 脚本在游戏线程每 0.4 秒扫描附近的可抓鱼类（脊尾鱼、Pneumo、JellyRing、WaterSlug、Sandspear 幼体等），对最近一条调用玩家背包组件的 `UWEInventoryComponent.PickupItem(鱼Actor)`。入包、移除鱼 Actor、背包容量校验全部走游戏自身函数。
+- ESP 只读写两个文本文件：`autofish.cfg`（`enabled` / `meters`，由菜单即时写入）与 `autofish.status`（脚本回写 `picked` / `target`）。状态行显示已抓条数与最近鱼类，`status.json` 的 `auto_pickup` 节点同步 `enabled / meters / key / applied / count / target / status`。
+- 不支持没有 UE4SS 的游戏环境：此时状态行仍显示已启用，但不会有脚本执行；安装日志见 `ResourceESP.log` 的 `autofish mod installed=true/false`。卸载：删除 `ue4ss/Mods/ZZAutoFish` 并从 `mods.txt` 去掉对应行（或恢复 `mods.txt.bak-autofish`）。
+- 抓鱼仍受背包空间与游戏自身判定限制。验证：`--autopickup-ui-test` 校验开关、范围上下界、按键选择、重置与设置隔离，输出 `evidence/autopickup-menu.png`；`--self-test` 校验默认值与范围。
+
 ## 物资显示流畅度（2026-12-14）
 
 - 引擎每帧先发布相机 / 玩家坐标，再把世界扫描切成 40ms 小片执行，避免一次数百毫秒的扫描冻结叠加层；扫描完成后再刷新物资列表。
